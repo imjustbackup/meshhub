@@ -1,0 +1,8 @@
+{
+  "_help": "linkOnly: sites with no usable API. They show as 'open on site' buttons. disabled: ids of adapters to turn off.",
+  "disabled": [],
+  "linkOnly": [
+    { "id": "myminifactory", "name": "MyMiniFactory", "color": "#f59e0b", "homepage": "https://www.myminifactory.com",
+      "searchUrlTemplate": "https://www.myminifactory.com/search/?query={query}" }
+  ]
+}

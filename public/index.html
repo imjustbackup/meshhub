@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MeshHub — Search every 3D model marketplace</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+  body{background:#090d16;color:#f8fafc;font-family:Inter,system-ui,sans-serif;
+    background-image:linear-gradient(to right,rgba(30,41,59,.35) 1px,transparent 1px),linear-gradient(to bottom,rgba(30,41,59,.35) 1px,transparent 1px);background-size:32px 32px}
+  .card{transition:transform .2s,box-shadow .2s}.card:hover{transform:translateY(-4px);box-shadow:0 14px 30px -10px #000a}
+  .chip.off{opacity:.35}
+</style>
+</head>
+<body class="min-h-screen">
+<header class="sticky top-0 z-40 bg-slate-900/90 backdrop-blur border-b border-slate-800">
+  <div class="max-w-7xl mx-auto px-4 h-16 flex items-center gap-4">
+    <div class="flex items-center gap-2 shrink-0"><i class="fa-solid fa-cubes text-orange-400 text-xl"></i><span class="font-extrabold text-xl">MeshHub</span></div>
+    <form id="form" class="flex-1 flex gap-2">
+      <input id="q" autofocus placeholder="Search every marketplace… e.g. gridfinity, benchy, pi 5 case"
+        class="flex-1 px-4 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-orange-500 outline-none">
+      <button class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 font-semibold"><i class="fa-solid fa-magnifying-glass"></i></button>
+    </form>
+    <button id="savedBtn" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><i class="fa-solid fa-bookmark text-orange-400"></i> <span id="savedCount">0</span></button>
+  </div>
+</header>
+
+<main class="max-w-7xl mx-auto px-4 py-5">
+  <div id="sources" class="flex flex-wrap gap-2 mb-3"></div>
+  <div class="flex flex-wrap items-center gap-3 mb-4 text-sm">
+    <select id="sort" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+      <option value="mix">Sort: Mixed (best of each site)</option><option value="likes">Most liked</option>
+      <option value="downloads">Most downloaded</option><option value="new">Newest</option>
+    </select>
+    <select id="price" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+      <option value="all">Free + paid</option><option value="free">Free only</option><option value="paid">Paid only</option>
+    </select>
+    <span id="summary" class="text-slate-400"></span>
+  </div>
+  <div id="links" class="flex flex-wrap gap-2 mb-4"></div>
+  <div id="grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4"></div>
+  <div id="empty" class="text-center text-slate-500 py-24"><i class="fa-solid fa-cube text-5xl mb-4 block"></i>Search once, see results from every marketplace.</div>
+  <div class="text-center my-8"><button id="more" class="hidden px-5 py-2 rounded-xl bg-slate-800 border border-slate-700 hover:border-orange-500">Load more</button></div>
+</main>
+
+<div id="drawer" class="hidden fixed inset-0 z-50 bg-black/60" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="absolute right-0 top-0 h-full w-full max-w-md bg-slate-900 border-l border-slate-800 p-4 overflow-y-auto">
+    <div class="flex justify-between mb-4"><h2 class="font-bold text-lg">Saved models</h2><button onclick="drawer.classList.add('hidden')"><i class="fa-solid fa-xmark"></i></button></div>
+    <div id="savedList" class="space-y-2"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (n) => n == null ? '–' : n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'k' : n;
+let SOURCES = [], off = new Set(JSON.parse(localStorage.off || '[]')), results = {}, query = '', page = 1;
+let saved = JSON.parse(localStorage.saved || '[]');
+
+async function init() {
+  SOURCES = await (await fetch('/api/sources')).json();
+  renderSources(); renderSaved();
+  const q = new URLSearchParams(location.search).get('q'); if (q) { $('q').value = q; search(q); }
+}
+function renderSources(status = {}) {
+  $('sources').innerHTML = SOURCES.map((s) => {
+    const st = status[s.id]; let badge = '';
+    if (!s.ready) badge = '<i class="fa-solid fa-key text-amber-400" title="Needs API key: '+esc(s.needs.join(', '))+'"></i>';
+    else if (s.access === 'link') badge = '<i class="fa-solid fa-arrow-up-right-from-square text-slate-400" title="No API: opens site search"></i>';
+    else if (st?.status === 'ok') badge = `<span class="text-emerald-400 font-mono">${fmt(st.total ?? st.items.length)}</span>`;
+    else if (st?.status === 'error') badge = `<i class="fa-solid fa-triangle-exclamation text-red-400" title="${esc(st.error)}"></i>`;
+    else if (st === 'loading') badge = '<i class="fa-solid fa-spinner fa-spin text-slate-400"></i>';
+    return `<button class="chip ${off.has(s.id)?'off':''} flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border text-sm" style="border-color:${s.color}" data-id="${s.id}">
+      <span class="w-2 h-2 rounded-full" style="background:${s.color}"></span>${esc(s.name)} ${badge}</button>`;
+  }).join('');
+  document.querySelectorAll('.chip').forEach((b) => b.onclick = () => {
+    const id = b.dataset.id; off.has(id) ? off.delete(id) : off.add(id);
+    localStorage.off = JSON.stringify([...off]); renderSources(lastStatus); renderGrid();
+  });
+}
+let lastStatus = {};
+async function search(q, more = false) {
+  query = q; page = more ? page + 1 : 1;
+  if (!more) { results = {}; history.replaceState(null, '', '?q=' + encodeURIComponent(q)); }
+  const ids = SOURCES.filter((s) => s.ready).map((s) => s.id);
+  ids.forEach((id) => lastStatus[id] = 'loading'); renderSources(lastStatus);
+  $('empty').classList.add('hidden'); $('more').classList.add('hidden');
+  if (!more) $('grid').innerHTML = '<div class="col-span-full text-center text-slate-400 py-16"><i class="fa-solid fa-spinner fa-spin"></i> Searching ' + ids.length + ' sources…</div>';
+  const r = await (await fetch(`/api/search?q=${encodeURIComponent(q)}&page=${page}`)).json();
+  lastStatus = {};
+  for (const s of r.sources) {
+    lastStatus[s.id] = s;
+    results[s.id] = (results[s.id] || []).concat(s.items.map((it) => ({ ...it, src: s })));
+  }
+  renderSources(lastStatus);
+  $('links').innerHTML = r.sources.filter((s) => s.status === 'link' || s.status === 'needs_key' || s.status === 'error')
+    .map((s) => `<a target="_blank" rel="noopener" href="${esc(s.link)}" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-orange-500">
+      Search “${esc(q)}” on ${esc(s.name)} <i class="fa-solid fa-arrow-up-right-from-square ml-1"></i></a>`).join('');
+  renderGrid();
+  $('more').classList.toggle('hidden', !r.sources.some((s) => s.items.length >= 20));
+}
+function visible() {
+  const price = $('price').value, sort = $('sort').value;
+  const lists = Object.entries(results).filter(([id]) => !off.has(id)).map(([, l]) => l.filter((it) =>
+    price === 'all' || (price === 'free' ? !it.price : it.price > 0)));
+  if (sort === 'mix') { // round-robin so each site's top hits show near the top
+    const out = []; for (let i = 0; lists.some((l) => l[i]); i++) lists.forEach((l) => l[i] && out.push(l[i])); return out;
+  }
+  const key = { likes: (x) => x.likes ?? -1, downloads: (x) => x.downloads ?? -1, new: (x) => Date.parse(x.created) || 0 }[sort];
+  return lists.flat().sort((a, b) => key(b) - key(a));
+}
+function renderGrid() {
+  const items = visible();
+  $('summary').textContent = query ? `${items.length} results shown for “${query}”` : '';
+  if (!query) return;
+  $('grid').innerHTML = items.length ? items.map(card).join('') : '<div class="col-span-full text-center text-slate-500 py-16">No results. Try the site links above.</div>';
+}
+function card(it) {
+  const key = it.src.id + ':' + it.id, isSaved = saved.some((s) => s.key === key);
+  return `<div class="card rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex flex-col">
+    <a href="${esc(it.url)}" target="_blank" rel="noopener" class="block aspect-square bg-slate-950 relative overflow-hidden">
+      ${it.image ? `<img loading="lazy" src="${esc(it.image)}" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">` : ''}
+      <span class="absolute top-2 left-2 text-[11px] font-semibold px-2 py-0.5 rounded" style="background:${it.src.color}">${esc(it.src.name)}</span>
+      <span class="absolute top-2 right-2 text-[11px] font-semibold px-2 py-0.5 rounded ${it.price ? 'bg-amber-500 text-black' : 'bg-emerald-600'}">${it.price ? '$' + it.price.toFixed(2) : 'Free'}</span>
+    </a>
+    <div class="p-3 flex-1 flex flex-col gap-1">
+      <a href="${esc(it.url)}" target="_blank" rel="noopener" class="font-semibold text-sm leading-snug line-clamp-2 hover:text-orange-400">${esc(it.title)}</a>
+      <div class="text-xs text-slate-400 truncate">${esc(it.author || '')}</div>
+      <div class="mt-auto flex items-center justify-between text-xs text-slate-400 pt-2">
+        <span><i class="fa-solid fa-heart"></i> ${fmt(it.likes)} &nbsp; <i class="fa-solid fa-download"></i> ${fmt(it.downloads)}</span>
+        <button onclick='toggleSave(${JSON.stringify({key, title: it.title, url: it.url, image: it.image, src: it.src.name}).replace(/'/g, "&#39;")})' title="Save">
+          <i class="fa-${isSaved ? 'solid' : 'regular'} fa-bookmark text-orange-400"></i></button>
+      </div>
+    </div></div>`;
+}
+function toggleSave(m) {
+  saved = saved.some((s) => s.key === m.key) ? saved.filter((s) => s.key !== m.key) : [m, ...saved];
+  localStorage.saved = JSON.stringify(saved); renderSaved(); renderGrid();
+}
+function renderSaved() {
+  $('savedCount').textContent = saved.length;
+  $('savedList').innerHTML = saved.length ? saved.map((m) => `<div class="flex gap-3 items-center bg-slate-950 rounded-lg p-2">
+    ${m.image ? `<img src="${esc(m.image)}" class="w-12 h-12 rounded object-cover">` : ''}
+    <a href="${esc(m.url)}" target="_blank" class="flex-1 text-sm hover:text-orange-400">${esc(m.title)}<div class="text-xs text-slate-500">${esc(m.src)}</div></a>
+    <button onclick='toggleSave(${JSON.stringify(m).replace(/'/g, "&#39;")})'><i class="fa-solid fa-trash text-slate-500"></i></button></div>`).join('')
+    : '<p class="text-slate-500 text-sm">Nothing saved yet.</p>';
+}
+$('form').onsubmit = (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) search(q); };
+$('more').onclick = () => search(query, true);
+$('sort').onchange = $('price').onchange = renderGrid;
+$('savedBtn').onclick = () => $('drawer').classList.remove('hidden');
+init();
+</script>
+</body>
+</html>

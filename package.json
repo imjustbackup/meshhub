@@ -1,0 +1,2 @@
+{ "name": "meshhub", "version": "0.1.0", "private": true, "description": "Search all 3D printable model marketplaces at once",
+  "scripts": { "start": "node server.js", "test": "node test.js" }, "engines": { "node": ">=18" } }
