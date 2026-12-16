@@ -13,6 +13,7 @@ module.exports = {
         id: m.id, title: m.title, url: `https://makerworld.com/en/models/${m.id}${m.slug ? '-' + m.slug : ''}`,
         image: m.cover, author: m.designCreator?.name, likes: m.likeCount, downloads: m.downloadCount,
         price: 0, created: m.createTime, fileTypes: ['3MF'],
+        prints: m.printCount ?? m.printsCount ?? null, license: typeof m.license === 'string' ? m.license : null,
       })),
     };
   },

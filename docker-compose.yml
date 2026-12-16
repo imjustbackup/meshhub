@@ -6,8 +6,15 @@ services:
     build: .
     container_name: meshhub-3d-aggregator
     restart: unless-stopped
+    # root inside the container so it can write the ./data folder Docker creates on the NAS
+    user: "0:0"
     ports:
       - "8085:3000"
+    environment:
+      - DATA_DIR=/app/data
+    volumes:
+      # library files, settings, saved searches and print queue live here on the NAS
+      - ./data:/app/data
     env_file:
       - path: .env
         required: false

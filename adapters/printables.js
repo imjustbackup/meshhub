@@ -23,4 +23,14 @@ module.exports = {
       })),
     };
   },
+  // UNTESTED (the site's own API, not documented): license and makes count. Failures show as "–".
+  async details(id) {
+    const query = `query($id:ID!){print(id:$id){license{name} makesCount likesCount downloadCount}}`;
+    const d = await fetchJson('https://api.printables.com/graphql/', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { id: String(id) } }),
+    });
+    if (d.errors) throw new Error(d.errors[0].message);
+    const p = d.data.print || {};
+    return { license: p.license?.name || null, prints: p.makesCount ?? null, likes: p.likesCount ?? null, downloads: p.downloadCount ?? null };
+  },
 };

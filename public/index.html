@@ -1,33 +1,63 @@
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MeshHub — Search every 3D model marketplace</title>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>MeshHub: search every 3D model marketplace</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MeshHub">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="icon" href="/icons/icon-192.png">
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <style>
-  body{background:#090d16;color:#f8fafc;font-family:Inter,system-ui,sans-serif;
+  body{background:#090d16;color:#f8fafc;font-family:Inter,system-ui,sans-serif;padding-bottom:env(safe-area-inset-bottom);
     background-image:linear-gradient(to right,rgba(30,41,59,.35) 1px,transparent 1px),linear-gradient(to bottom,rgba(30,41,59,.35) 1px,transparent 1px);background-size:32px 32px}
   .card{transition:transform .2s,box-shadow .2s}.card:hover{transform:translateY(-4px);box-shadow:0 14px 30px -10px #000a}
+  .card.sel{outline:2px solid #f97316}
   .chip.off{opacity:.35}
+  .panel{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.6)}
+  .panel>div{position:absolute;right:0;top:0;height:100%;width:100%;max-width:32rem;background:#0f172a;border-left:1px solid #1e293b;padding:1rem;overflow-y:auto}
+  .modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.7);display:flex;align-items:flex-start;justify-content:center;padding:2rem 1rem;overflow-y:auto}
+  .modal>div{background:#0f172a;border:1px solid #1e293b;border-radius:1rem;padding:1.25rem;width:100%;max-width:44rem}
+  .btn{padding:.35rem .7rem;border-radius:.6rem;background:#1e293b;border:1px solid #334155;font-size:.8rem}
+  .btn:hover{border-color:#f97316}.btn-o{background:#ea580c;border-color:#ea580c;font-weight:600}.btn-o:hover{background:#f97316}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .inp{background:#020617;border:1px solid #334155;border-radius:.5rem;padding:.35rem .5rem;font-size:.85rem;width:100%}
+  .badge{font-size:10px;font-weight:600;padding:.1rem .4rem;border-radius:.3rem;white-space:nowrap}
+  .count{position:absolute;top:-6px;right:-6px;background:#ef4444;color:#fff;font-size:10px;border-radius:9999px;padding:0 5px;min-width:16px;text-align:center}
+  table.cmp td,table.cmp th{padding:.4rem .5rem;border-bottom:1px solid #1e293b;text-align:left;font-size:.8rem;vertical-align:top}
 </style>
 </head>
 <body class="min-h-screen">
+<div id="offline" class="hidden bg-amber-600 text-black text-sm text-center py-1">You're offline. Your library and bookmarks still work; searching needs a connection.</div>
 <header class="sticky top-0 z-40 bg-slate-900/90 backdrop-blur border-b border-slate-800">
-  <div class="max-w-7xl mx-auto px-4 h-16 flex items-center gap-4">
+  <div class="max-w-7xl mx-auto px-3 py-2 flex flex-wrap items-center gap-2">
     <div class="flex items-center gap-2 shrink-0"><i class="fa-solid fa-cubes text-orange-400 text-xl"></i><span class="font-extrabold text-xl">MeshHub</span></div>
-    <form id="form" class="flex-1 flex gap-2">
+    <form id="form" class="flex-1 flex gap-2 min-w-[14rem] order-last sm:order-none w-full sm:w-auto">
       <input id="q" autofocus placeholder="Search every marketplace… e.g. gridfinity, benchy, pi 5 case"
-        class="flex-1 px-4 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-orange-500 outline-none">
-      <button class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 font-semibold"><i class="fa-solid fa-magnifying-glass"></i></button>
+        class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-orange-500 outline-none">
+      <button type="button" id="photoBtn" title="Search by photo of a part" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700"><i class="fa-solid fa-camera"></i></button>
+      <input id="photoInput" type="file" accept="image/*" capture="environment" class="hidden">
+      <button class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 font-semibold" title="Search"><i class="fa-solid fa-magnifying-glass"></i></button>
     </form>
-    <button id="savedBtn" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><i class="fa-solid fa-bookmark text-orange-400"></i> <span id="savedCount">0</span></button>
+    <div class="flex gap-2 ml-auto">
+      <button data-open="watchPanel" title="Saved searches and alerts" class="relative px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><i class="fa-solid fa-bell"></i><span id="watchCount" class="count hidden"></span></button>
+      <button data-open="libPanel" title="Library on your NAS" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><i class="fa-solid fa-box-archive text-sky-400"></i> <span id="libCount">0</span></button>
+      <button data-open="queuePanel" title="Print queue" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><i class="fa-solid fa-list-check text-emerald-400"></i> <span id="queueCount">0</span></button>
+      <button data-open="savedPanel" title="Bookmarked models" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><i class="fa-solid fa-bookmark text-orange-400"></i> <span id="savedCount">0</span></button>
+      <button id="settingsBtn" title="Settings" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm"><i class="fa-solid fa-gear"></i></button>
+    </div>
   </div>
 </header>
 
-<main class="max-w-7xl mx-auto px-4 py-5">
+<main class="max-w-7xl mx-auto px-3 py-4">
+  <div id="photoInfo" class="hidden mb-3 p-3 rounded-xl bg-slate-900 border border-slate-700 text-sm"></div>
   <div id="sources" class="flex flex-wrap gap-2 mb-3"></div>
-  <div class="flex flex-wrap items-center gap-3 mb-4 text-sm">
+  <div class="flex flex-wrap items-center gap-2 mb-3 text-sm">
     <select id="sort" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
       <option value="mix">Sort: Mixed (best of each site)</option><option value="likes">Most liked</option>
       <option value="downloads">Most downloaded</option><option value="new">Newest</option>
@@ -35,145 +65,66 @@
     <select id="price" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
       <option value="all">Free + paid</option><option value="free">Free only</option><option value="paid">Paid only</option>
     </select>
+    <label class="flex items-center gap-1"><input type="checkbox" id="fMerge"> Merge duplicates</label>
+    <label class="flex items-center gap-1" title="Hides models measured as too big for your printer"><input type="checkbox" id="fFit"> Fits my printer</label>
+    <label class="flex items-center gap-1" title="Models that come with print settings (3MF project or G-code)"><input type="checkbox" id="fReady"> Ready to print</label>
     <span id="summary" class="text-slate-400"></span>
+    <button id="watchBtn" class="hidden btn"><i class="fa-solid fa-bell"></i> Alert me about new results</button>
   </div>
+  <div id="fitNote" class="hidden text-xs text-slate-400 mb-3"></div>
   <div id="links" class="flex flex-wrap gap-2 mb-4"></div>
   <div id="grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4"></div>
-  <div id="empty" class="text-center text-slate-500 py-24"><i class="fa-solid fa-cube text-5xl mb-4 block"></i>Search once, see results from every marketplace.</div>
-  <div class="text-center my-8"><button id="more" class="hidden px-5 py-2 rounded-xl bg-slate-800 border border-slate-700 hover:border-orange-500">Load more</button></div>
+  <div id="empty" class="text-center text-slate-500 py-24"><i class="fa-solid fa-cube text-5xl mb-4 block"></i>Search once, see results from every marketplace.<br><span class="text-xs">Or tap <i class="fa-solid fa-camera"></i> to search with a photo of a broken part.</span></div>
+  <div class="text-center my-8 pb-16"><button id="more" class="hidden px-5 py-2 rounded-xl bg-slate-800 border border-slate-700 hover:border-orange-500">Load more</button></div>
 </main>
 
-<div id="drawer" class="hidden fixed inset-0 z-50 bg-black/60" onclick="if(event.target===this)this.classList.add('hidden')">
-  <div class="absolute right-0 top-0 h-full w-full max-w-md bg-slate-900 border-l border-slate-800 p-4 overflow-y-auto">
-    <div class="flex justify-between mb-4"><h2 class="font-bold text-lg">Saved models</h2><button onclick="drawer.classList.add('hidden')"><i class="fa-solid fa-xmark"></i></button></div>
-    <div id="savedList" class="space-y-2"></div>
+<div id="selBar" class="hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900 border-t border-slate-700 p-3">
+  <div class="max-w-7xl mx-auto flex flex-wrap items-center gap-2 text-sm">
+    <span id="selCount" class="font-semibold"></span>
+    <button id="cmpBtn" class="btn"><i class="fa-solid fa-table-columns"></i> Compare</button>
+    <button id="selQueueBtn" class="btn"><i class="fa-solid fa-list-check"></i> Add to print queue</button>
+    <button id="selClear" class="btn">Clear</button>
   </div>
 </div>
 
-<script>
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt = (n) => n == null ? '–' : n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'k' : n;
-let SOURCES = [], off = new Set(JSON.parse(localStorage.off || '[]')), results = {}, query = '', page = 1;
-let saved = JSON.parse(localStorage.saved || '[]');
+<!-- side panels -->
+<div id="savedPanel" class="panel hidden"><div>
+  <div class="flex justify-between mb-4"><h2 class="font-bold text-lg">Bookmarked models</h2><button data-close><i class="fa-solid fa-xmark"></i></button></div>
+  <div id="savedList" class="space-y-2"></div>
+</div></div>
 
-async function init() {
-  renderSaved();
-  try {
-    const res = await fetch('/api/sources');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    SOURCES = await res.json();
-  } catch (e) {
-    $('empty').innerHTML = '<i class="fa-solid fa-plug-circle-xmark text-5xl mb-4 block text-red-400"></i>MeshHub server not reachable (' + esc(e.message) + ').<br>Start it with <code>node server.js</code>; a static web server alone can\'t run searches.';
-    return;
-  }
-  renderSources();
-  const q = new URLSearchParams(location.search).get('q'); if (q) { $('q').value = q; search(q); }
-}
-function renderSources(status = {}) {
-  $('sources').innerHTML = SOURCES.map((s) => {
-    const st = status[s.id]; let badge = '';
-    if (!s.ready) badge = '<i class="fa-solid fa-key text-amber-400" title="Needs API key: '+esc(s.needs.join(', '))+'"></i>';
-    else if (s.access === 'link') badge = '<i class="fa-solid fa-arrow-up-right-from-square text-slate-400" title="No API: opens site search"></i>';
-    else if (st?.status === 'ok') badge = `<span class="text-emerald-400 font-mono">${fmt(st.total ?? st.items.length)}</span>`;
-    else if (st?.status === 'error') badge = `<i class="fa-solid fa-triangle-exclamation text-red-400" title="${esc(st.error)}"></i>`;
-    else if (st === 'loading') badge = '<i class="fa-solid fa-spinner fa-spin text-slate-400"></i>';
-    return `<button class="chip ${off.has(s.id)?'off':''} flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border text-sm" style="border-color:${s.color}" data-id="${s.id}">
-      <span class="w-2 h-2 rounded-full" style="background:${s.color}"></span>${esc(s.name)} ${badge}</button>`;
-  }).join('');
-  document.querySelectorAll('.chip').forEach((b) => b.onclick = () => {
-    const id = b.dataset.id; off.has(id) ? off.delete(id) : off.add(id);
-    localStorage.off = JSON.stringify([...off]); renderSources(lastStatus); renderGrid();
-  });
-}
-let lastStatus = {}, reqId = 0;
-async function search(q, more = false) {
-  const my = ++reqId;
-  query = q; page = more ? page + 1 : 1;
-  if (!more) { results = {}; history.replaceState(null, '', '?q=' + encodeURIComponent(q)); }
-  const ids = SOURCES.filter((s) => s.ready).map((s) => s.id);
-  ids.forEach((id) => lastStatus[id] = 'loading'); renderSources(lastStatus);
-  $('empty').classList.add('hidden'); $('more').classList.add('hidden');
-  if (!more) $('grid').innerHTML = '<div class="col-span-full text-center text-slate-400 py-16"><i class="fa-solid fa-spinner fa-spin"></i> Searching ' + ids.length + ' sources…</div>';
-  let r;
-  try {
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&page=${page}`);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    r = await res.json();
-  } catch (e) {
-    if (my !== reqId) return;
-    lastStatus = {}; renderSources(lastStatus); if (more) page--;
-    $('grid').innerHTML = '<div class="col-span-full text-center text-red-400 py-16">Search failed: ' + esc(e.message) + '</div>';
-    return;
-  }
-  if (my !== reqId) return; // a newer search started; drop this stale answer
-  lastStatus = {};
-  for (const s of r.sources) {
-    lastStatus[s.id] = s;
-    results[s.id] = (results[s.id] || []).concat(s.items.map((it) => ({ ...it, src: s })));
-  }
-  renderSources(lastStatus);
-  $('links').innerHTML = r.sources.filter((s) => s.status === 'link' || s.status === 'needs_key' || s.status === 'error')
-    .map((s) => `<a target="_blank" rel="noopener" href="${esc(s.link)}" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-orange-500">
-      Search “${esc(q)}” on ${esc(s.name)} <i class="fa-solid fa-arrow-up-right-from-square ml-1"></i></a>`).join('');
-  renderGrid();
-  $('more').classList.toggle('hidden', !r.sources.some((s) => s.items.length >= 20));
-}
-function visible() {
-  const price = $('price').value, sort = $('sort').value;
-  const lists = Object.entries(results).filter(([id]) => !off.has(id)).map(([, l]) => l.filter((it) =>
-    price === 'all' || (price === 'free' ? !it.price : it.price > 0)));
-  if (sort === 'mix') { // round-robin so each site's top hits show near the top
-    const out = []; for (let i = 0; lists.some((l) => l[i]); i++) lists.forEach((l) => l[i] && out.push(l[i])); return out;
-  }
-  const key = { likes: (x) => x.likes ?? -1, downloads: (x) => x.downloads ?? -1, new: (x) => Date.parse(x.created) || 0 }[sort];
-  return lists.flat().sort((a, b) => key(b) - key(a));
-}
-function renderGrid() {
-  const items = visible();
-  $('summary').textContent = query ? `${items.length} results shown for “${query}”` : '';
-  if (!query) return;
-  $('grid').innerHTML = items.length ? items.map(card).join('') : '<div class="col-span-full text-center text-slate-500 py-16">No results. Try the site links above.</div>';
-}
-const shown = new Map(); // key -> item currently in the grid
-function card(it) {
-  const key = it.src.id + ':' + it.id, isSaved = saved.some((s) => s.key === key);
-  shown.set(key, { key, title: it.title, url: it.url, image: it.image, src: it.src.name });
-  return `<div class="card rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex flex-col">
-    <a href="${esc(it.url)}" target="_blank" rel="noopener" class="block aspect-square bg-slate-950 relative overflow-hidden">
-      ${it.image ? `<img loading="lazy" src="${esc(it.image)}" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">` : ''}
-      <span class="absolute top-2 left-2 text-[11px] font-semibold px-2 py-0.5 rounded" style="background:${it.src.color}">${esc(it.src.name)}</span>
-      <span class="absolute top-2 right-2 text-[11px] font-semibold px-2 py-0.5 rounded ${it.price ? 'bg-amber-500 text-black' : 'bg-emerald-600'}">${it.price ? '$' + it.price.toFixed(2) : 'Free'}</span>
-    </a>
-    <div class="p-3 flex-1 flex flex-col gap-1">
-      <a href="${esc(it.url)}" target="_blank" rel="noopener" class="font-semibold text-sm leading-snug line-clamp-2 hover:text-orange-400">${esc(it.title)}</a>
-      <div class="text-xs text-slate-400 truncate">${esc(it.author || '')}</div>
-      <div class="mt-auto flex items-center justify-between text-xs text-slate-400 pt-2">
-        <span><i class="fa-solid fa-heart"></i> ${fmt(it.likes)} &nbsp; <i class="fa-solid fa-download"></i> ${fmt(it.downloads)}</span>
-        <button onclick="toggleSave(this.dataset.key)" data-key="${esc(key)}" title="Save">
-          <i class="fa-${isSaved ? 'solid' : 'regular'} fa-bookmark text-orange-400"></i></button>
-      </div>
-    </div></div>`;
-}
-function toggleSave(key) {
-  const m = saved.find((s) => s.key === key) || shown.get(key);
-  if (!m) return;
-  saved = saved.some((s) => s.key === key) ? saved.filter((s) => s.key !== key) : [m, ...saved];
-  localStorage.saved = JSON.stringify(saved); renderSaved(); renderGrid();
-}
-function renderSaved() {
-  $('savedCount').textContent = saved.length;
-  $('savedList').innerHTML = saved.length ? saved.map((m) => `<div class="flex gap-3 items-center bg-slate-950 rounded-lg p-2">
-    ${m.image ? `<img src="${esc(m.image)}" class="w-12 h-12 rounded object-cover">` : ''}
-    <a href="${esc(m.url)}" target="_blank" rel="noopener" class="flex-1 text-sm hover:text-orange-400">${esc(m.title)}<div class="text-xs text-slate-500">${esc(m.src)}</div></a>
-    <button onclick="toggleSave(this.dataset.key)" data-key="${esc(m.key)}"><i class="fa-solid fa-trash text-slate-500"></i></button></div>`).join('')
-    : '<p class="text-slate-500 text-sm">Nothing saved yet.</p>';
-}
-$('form').onsubmit = (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) search(q); };
-$('more').onclick = () => search(query, true);
-$('sort').onchange = $('price').onchange = renderGrid;
-$('savedBtn').onclick = () => $('drawer').classList.remove('hidden');
-init();
-</script>
+<div id="watchPanel" class="panel hidden"><div>
+  <div class="flex justify-between mb-2"><h2 class="font-bold text-lg">Saved searches</h2><button data-close><i class="fa-solid fa-xmark"></i></button></div>
+  <p class="text-xs text-slate-400 mb-3">MeshHub checks these on a timer (Settings) and lists models that are new since you saved the search.</p>
+  <button id="watchCheck" class="btn mb-3"><i class="fa-solid fa-rotate"></i> Check now</button>
+  <div id="watchList" class="space-y-3"></div>
+</div></div>
+
+<div id="libPanel" class="panel hidden"><div>
+  <div class="flex justify-between mb-2"><h2 class="font-bold text-lg">Library <span class="text-xs text-slate-400 font-normal">on your NAS</span></h2><button data-close><i class="fa-solid fa-xmark"></i></button></div>
+  <div class="flex gap-2 mb-2">
+    <input id="libQ" class="inp" placeholder="Search your library (works offline)">
+    <label class="btn cursor-pointer whitespace-nowrap"><i class="fa-solid fa-upload"></i> Add files<input id="libUpload" type="file" multiple accept=".stl,.3mf,.obj,.gcode,.zip" class="hidden"></label>
+  </div>
+  <div id="libMsg" class="text-xs text-slate-400 mb-2"></div>
+  <div id="libList" class="space-y-2"></div>
+</div></div>
+
+<div id="queuePanel" class="panel hidden"><div>
+  <div class="flex justify-between mb-2"><h2 class="font-bold text-lg">Print queue</h2><button data-close><i class="fa-solid fa-xmark"></i></button></div>
+  <p class="text-xs text-slate-400 mb-3">Download everything at once, then print one at a time. The printer runs one job, so press "Print next" when the plate is clear.</p>
+  <div class="flex flex-wrap gap-2 mb-3">
+    <button id="qDownload" class="btn"><i class="fa-solid fa-download"></i> Download all</button>
+    <button id="qPrint" class="btn btn-o"><i class="fa-solid fa-print"></i> Print next</button>
+    <button id="qClear" class="btn">Clear sent</button>
+  </div>
+  <div id="qMsg" class="text-sm mb-2"></div>
+  <div id="qList" class="space-y-2"></div>
+</div></div>
+
+<div id="modal" class="modal hidden"><div id="modalBody"></div></div>
+
+<script src="/shared.js"></script>
+<script src="/app.js"></script>
 </body>
 </html>
