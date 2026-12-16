@@ -82,11 +82,17 @@ const server = http.createServer(async (req, res) => {
     if (!q) return send(res, 400, { error: 'Missing q' });
     const page = Math.max(1, Math.min(50, parseInt(u.searchParams.get('page') || '1', 10) || 1));
     const wanted = u.searchParams.get('sources')?.split(',').filter(Boolean);
-    return send(res, 200, { q, page, sources: await searchAll(q, page, wanted) });
+    try {
+      return send(res, 200, { q, page, sources: await searchAll(q, page, wanted) });
+    } catch (e) {
+      return send(res, 500, { error: String(e.message || e) });
+    }
   }
   // Static files
-  const file = path.normalize(path.join(__dirname, 'public', u.pathname === '/' ? 'index.html' : u.pathname));
-  if (!file.startsWith(path.join(__dirname, 'public'))) return send(res, 403, 'Forbidden', 'text/plain');
+  const root = path.join(__dirname, 'public');
+  let rel; try { rel = decodeURIComponent(u.pathname); } catch { return send(res, 400, 'Bad path', 'text/plain'); }
+  const file = path.normalize(path.join(root, rel === '/' ? 'index.html' : rel));
+  if (!file.startsWith(root + path.sep)) return send(res, 403, 'Forbidden', 'text/plain');
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, 'Not found', 'text/plain');
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });

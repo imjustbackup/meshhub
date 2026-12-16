@@ -58,8 +58,16 @@ let SOURCES = [], off = new Set(JSON.parse(localStorage.off || '[]')), results =
 let saved = JSON.parse(localStorage.saved || '[]');
 
 async function init() {
-  SOURCES = await (await fetch('/api/sources')).json();
-  renderSources(); renderSaved();
+  renderSaved();
+  try {
+    const res = await fetch('/api/sources');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    SOURCES = await res.json();
+  } catch (e) {
+    $('empty').innerHTML = '<i class="fa-solid fa-plug-circle-xmark text-5xl mb-4 block text-red-400"></i>MeshHub server not reachable (' + esc(e.message) + ').<br>Start it with <code>node server.js</code>; a static web server alone can\'t run searches.';
+    return;
+  }
+  renderSources();
   const q = new URLSearchParams(location.search).get('q'); if (q) { $('q').value = q; search(q); }
 }
 function renderSources(status = {}) {
@@ -78,15 +86,27 @@ function renderSources(status = {}) {
     localStorage.off = JSON.stringify([...off]); renderSources(lastStatus); renderGrid();
   });
 }
-let lastStatus = {};
+let lastStatus = {}, reqId = 0;
 async function search(q, more = false) {
+  const my = ++reqId;
   query = q; page = more ? page + 1 : 1;
   if (!more) { results = {}; history.replaceState(null, '', '?q=' + encodeURIComponent(q)); }
   const ids = SOURCES.filter((s) => s.ready).map((s) => s.id);
   ids.forEach((id) => lastStatus[id] = 'loading'); renderSources(lastStatus);
   $('empty').classList.add('hidden'); $('more').classList.add('hidden');
   if (!more) $('grid').innerHTML = '<div class="col-span-full text-center text-slate-400 py-16"><i class="fa-solid fa-spinner fa-spin"></i> Searching ' + ids.length + ' sources…</div>';
-  const r = await (await fetch(`/api/search?q=${encodeURIComponent(q)}&page=${page}`)).json();
+  let r;
+  try {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&page=${page}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    r = await res.json();
+  } catch (e) {
+    if (my !== reqId) return;
+    lastStatus = {}; renderSources(lastStatus); if (more) page--;
+    $('grid').innerHTML = '<div class="col-span-full text-center text-red-400 py-16">Search failed: ' + esc(e.message) + '</div>';
+    return;
+  }
+  if (my !== reqId) return; // a newer search started; drop this stale answer
   lastStatus = {};
   for (const s of r.sources) {
     lastStatus[s.id] = s;
@@ -115,8 +135,10 @@ function renderGrid() {
   if (!query) return;
   $('grid').innerHTML = items.length ? items.map(card).join('') : '<div class="col-span-full text-center text-slate-500 py-16">No results. Try the site links above.</div>';
 }
+const shown = new Map(); // key -> item currently in the grid
 function card(it) {
   const key = it.src.id + ':' + it.id, isSaved = saved.some((s) => s.key === key);
+  shown.set(key, { key, title: it.title, url: it.url, image: it.image, src: it.src.name });
   return `<div class="card rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex flex-col">
     <a href="${esc(it.url)}" target="_blank" rel="noopener" class="block aspect-square bg-slate-950 relative overflow-hidden">
       ${it.image ? `<img loading="lazy" src="${esc(it.image)}" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">` : ''}
@@ -128,21 +150,23 @@ function card(it) {
       <div class="text-xs text-slate-400 truncate">${esc(it.author || '')}</div>
       <div class="mt-auto flex items-center justify-between text-xs text-slate-400 pt-2">
         <span><i class="fa-solid fa-heart"></i> ${fmt(it.likes)} &nbsp; <i class="fa-solid fa-download"></i> ${fmt(it.downloads)}</span>
-        <button onclick='toggleSave(${JSON.stringify({key, title: it.title, url: it.url, image: it.image, src: it.src.name}).replace(/'/g, "&#39;")})' title="Save">
+        <button onclick="toggleSave(this.dataset.key)" data-key="${esc(key)}" title="Save">
           <i class="fa-${isSaved ? 'solid' : 'regular'} fa-bookmark text-orange-400"></i></button>
       </div>
     </div></div>`;
 }
-function toggleSave(m) {
-  saved = saved.some((s) => s.key === m.key) ? saved.filter((s) => s.key !== m.key) : [m, ...saved];
+function toggleSave(key) {
+  const m = saved.find((s) => s.key === key) || shown.get(key);
+  if (!m) return;
+  saved = saved.some((s) => s.key === key) ? saved.filter((s) => s.key !== key) : [m, ...saved];
   localStorage.saved = JSON.stringify(saved); renderSaved(); renderGrid();
 }
 function renderSaved() {
   $('savedCount').textContent = saved.length;
   $('savedList').innerHTML = saved.length ? saved.map((m) => `<div class="flex gap-3 items-center bg-slate-950 rounded-lg p-2">
     ${m.image ? `<img src="${esc(m.image)}" class="w-12 h-12 rounded object-cover">` : ''}
-    <a href="${esc(m.url)}" target="_blank" class="flex-1 text-sm hover:text-orange-400">${esc(m.title)}<div class="text-xs text-slate-500">${esc(m.src)}</div></a>
-    <button onclick='toggleSave(${JSON.stringify(m).replace(/'/g, "&#39;")})'><i class="fa-solid fa-trash text-slate-500"></i></button></div>`).join('')
+    <a href="${esc(m.url)}" target="_blank" rel="noopener" class="flex-1 text-sm hover:text-orange-400">${esc(m.title)}<div class="text-xs text-slate-500">${esc(m.src)}</div></a>
+    <button onclick="toggleSave(this.dataset.key)" data-key="${esc(m.key)}"><i class="fa-solid fa-trash text-slate-500"></i></button></div>`).join('')
     : '<p class="text-slate-500 text-sm">Nothing saved yet.</p>';
 }
 $('form').onsubmit = (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) search(q); };

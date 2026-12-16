@@ -11,6 +11,12 @@ node server.js           # open http://localhost:3000
 node test.js benchy      # check every source is answering
 ```
 
+## Run on a UGREEN NAS (Docker)
+Search needs the Node server. A plain nginx container only serves the page, so every search fails.
+1. Copy this repo to `/volume1/docker/meshhub` (add `.env` there if you have keys).
+2. In that folder run `docker compose up -d --build`.
+3. Open `http://<nas-ip>:8085`.
+
 ## Source status (checked 13 Dec 2026)
 | Source | Access | Key needed | Notes |
 |---|---|---|---|
@@ -38,3 +44,4 @@ Restart the server; it loads every file in `adapters/` automatically.
 - `server.js`: web server, source loader, `/api/search` and `/api/sources`, 5-minute cache
 - `adapters/*.js`: one file per marketplace
 - `public/index.html`: the app UI (based on the MeshHub prototype)
+- `Dockerfile`, `docker-compose.yml`: NAS / Docker setup (port 8085)

@@ -1,0 +1,13 @@
+# UGREEN NAS (or any Docker host): put this repo in /volume1/docker/meshhub, then run
+#   docker compose up -d --build
+# Open http://<nas-ip>:8085
+services:
+  meshhub:
+    build: .
+    container_name: meshhub-3d-aggregator
+    restart: unless-stopped
+    ports:
+      - "8085:3000"
+    env_file:
+      - path: .env
+        required: false
