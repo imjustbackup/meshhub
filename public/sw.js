@@ -2,7 +2,7 @@
 // App files: network first (so updates show at once), cached copy when offline.
 // Styling/icons from CDNs: cached after first use. API calls: library list is cached for offline
 // browsing; everything else (search, printer) needs the server and is never cached.
-const VERSION = 'meshhub-v2';
+const VERSION = 'meshhub-v3';
 const SHELL = ['/', '/index.html', '/app.js', '/shared.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 const CDN = ['https://cdn.tailwindcss.com', 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css'];
 

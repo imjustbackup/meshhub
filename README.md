@@ -17,7 +17,7 @@ files straight to a Bambu Lab printer.
 | **Time + filament estimate** | Tap the ruler on any result. Sliced files show the slicer's own time and grams. Plain models get an estimate from their volume and surface, with a range. | The plain-model estimate is a rule of thumb (no supports, your infill/material from Settings); expect your slicer to differ by up to ±35%. Measuring needs the file, so it works where MeshHub can download (direct links, Thingiverse with a key). Elsewhere, download on the site and drop the file in. |
 | **Library on the NAS** | Every file you keep is stored in `data/library`, searchable without internet, and never downloaded twice (same link or same file contents). Add files you already have with "Add files". | Only Thingiverse (with a key) and direct file links can be downloaded by MeshHub. MakerWorld, Printables, Thangs, Cults3D and MakerOnline need a login or have no download API: download there, then add the file. For a Thingiverse thing with several files, the first model file (3MF before STL) is kept. |
 | **Phone app** | Installable (Add to Home Screen) with its own icon; opens full-screen; your library list and bookmarks work offline. | Phones only allow installing and offline mode on **https** (or localhost). On `http://<nas-ip>:8085` it still works in the browser, but to install it you need https, e.g. UGREEN's reverse proxy with a certificate, Tailscale `serve`, or a Cloudflare tunnel. |
-| **Print queue** | Pick several models > Add to print queue > Download all (in parallel) > Print next. | A printer runs one job at a time, so "Print next" sends one model; press it again when the plate is clear. MeshHub never starts a print on its own. |
+| **Print queue** | Line up as many models as you like > Download all (in parallel). Each printer then takes the next ready job: press **Print next**, press ▶ on any job to print that one now, or turn on **Auto-start** and MeshHub starts the next job by itself whenever a printer is free. Reorder with ↑ ↓ and *make next*, put jobs on hold, add copies, tie a job to one printer, and print finished jobs again. Several printers are supported (Settings > Printers). The queue, and which printer is printing what, survive restarts. | A Bambu can't clear its own plate, so after each print MeshHub waits until you press **Plate cleared** (turn that off only if your plate really clears itself). Prints started from the printer screen, Bambu Studio or Handy are noticed: nothing is sent while they run, and MeshHub asks for Plate cleared afterwards. With a phone alert link set, you get a message when a print finishes or fails. MeshHub checks the printers every 60 seconds (Settings), so the next job can start up to a minute after you press Plate cleared or a print ends. Tested against simulated printers, not a real one yet. |
 
 ## Run
 Needs Node 18+. No `npm install` needed (zero dependencies).
@@ -39,7 +39,7 @@ printer is connected, set `MESHHUB_PASSWORD` in `.env` so starting prints needs 
 
 ## What you need to provide
 - **Printer filter:** your printer model or bed size (Settings).
-- **Send to Bambu:** printer IP address and access code (printer screen: Settings > Network), serial number (Settings > Device). Printer and NAS on the same network.
+- **Send to Bambu / print queue:** for each printer (Settings > Printers > Add printer): IP address and access code (printer screen: Settings > Network), serial number (Settings > Device). Printers and NAS on the same network. A printer set up in an older MeshHub is moved into the printer list automatically.
 - **Photo search:** an Anthropic API key from console.anthropic.com.
 - **Phone alerts (optional):** an ntfy topic link, e.g. `https://ntfy.sh/<hard-to-guess-name>`, and the ntfy app subscribed to it.
 - **Downloads from Thingiverse (optional):** `THINGIVERSE_TOKEN`. Cults3D search: `CULTS_USERNAME` + `CULTS_API_KEY`.
@@ -75,5 +75,6 @@ Optional: `details(id)` (likes, downloads, prints, license for Compare) and `fil
 - `lib/bambu.js`: LAN upload (FTPS) and print start (MQTT) for Bambu Lab printers
 - `lib/photo.js`: photo search via the Anthropic API
 - `lib/watches.js`, `lib/queue.js`: saved searches and print queue
+- `lib/printers.js`, `lib/runner.js`: your printers, and the part that watches them and starts the next queued job
 - `public/`: the app (`index.html`, `app.js`, `shared.js`), `sw.js` (offline), `manifest.webmanifest` + `icons/` (phone app)
 - `test/`: offline tests; `tools/make-icons.js` redraws the icons

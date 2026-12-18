@@ -210,17 +210,25 @@ test('queue: download all, needs-file handling, print one at a time', async () =
   });
   const l = queue.list();
   assert.equal(l[0].status, 'ready'); assert.equal(l[1].status, 'needs_file');
-  const printed = [];
-  const sent = await queue.printNext(() => true, async (q) => { printed.push(q.title); return { ok: 1 }; });
-  assert.equal(sent.status, 'sent'); assert.deepEqual(printed, ['One']);
-  await assert.rejects(queue.printNext(() => true, async () => ({})), /Nothing in the queue is ready/);
-  queue.clearDone(); assert.equal(queue.list().length, 1);
-  // failed send goes back to ready with the reason
-  const q2 = queue.add([{ title: 'Three', libraryId: lib.id }])[0];
-  await assert.rejects(queue.printNext(() => true, async () => { throw new Error('Printer is busy'); }), /busy/);
-  assert.equal(queue.list().find((q) => q.id === q2.id).status, 'ready');
-  assert.equal(queue.list().find((q) => q.id === q2.id).error, 'Printer is busy');
-  await assert.rejects(queue.printNext(() => false, async () => ({})), /not a sliced 3MF/);
+  const [one, two] = [...l]; // list() is the live array, so keep these before it changes
+  const isP = () => true;
+  assert.equal(queue.nextFor('p1', isP).title, 'One');
+  assert.match(queue.whyNothing('p1', () => false), /not a sliced 3MF/);
+  // order: copy, to top, reorder, hold, tie to a printer
+  const c = queue.copy(one.id); assert.equal(queue.list()[1].id, c.id); assert.equal(c.status, 'ready');
+  queue.toTop(two.id); assert.equal(queue.list()[0].title, 'Two');
+  queue.reorder([c.id, one.id]); assert.deepEqual(queue.list().map((q) => q.id), [c.id, one.id, two.id]);
+  queue.setHold(c.id, true); assert.equal(queue.nextFor('p1', isP).id, one.id, 'held job is skipped');
+  queue.setPrinter(one.id, 'p2'); assert.equal(queue.nextFor('p1', isP), null, 'job for another printer is skipped');
+  assert.equal(queue.nextFor('p2', isP).id, one.id);
+  assert.match(queue.whyNothing('p1', isP), /on hold/);
+  // a job on a printer can't be removed; done jobs clear and can be printed again
+  queue.update(one.id, { status: 'printing' });
+  assert.throws(() => queue.remove(one.id), /on the printer now/);
+  queue.update(one.id, { status: 'done' });
+  assert.equal(queue.add([{ title: 'One again', sourceKey: 'thingiverse:1' }]).length, 1, 'a finished model can be queued again');
+  queue.again(one.id); assert.equal(queue.get(one.id).status, 'ready');
+  queue.update(one.id, { status: 'sent' }); queue.clearDone(); assert.ok(!queue.get(one.id), 'old "sent" jobs clear too');
   for (const q of queue.list()) queue.remove(q.id);
 });
 
@@ -245,4 +253,18 @@ test('photo: reply parsing and request shape', async () => {
     global.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: 'invalid x-api-key' } }) });
     await assert.rejects(describePhoto(Buffer.from('i'), 'image/png', { apiKey: 'k' }), /rejected/);
   } finally { global.fetch = realFetch; }
+});
+
+// ---------- printers ----------
+test('printers: the one printer from older Settings is copied in once, access code stays hidden', () => {
+  const printers = require('../lib/printers');
+  settings.update({ bambu: { ip: '192.168.1.50', serial: '01P00A1', accessCode: 'abcd1234' } });
+  const l = printers.list();
+  assert.equal(l.length, 1); assert.equal(l[0].name, 'Printer 1'); assert.equal(l[0].accessCode, 'abcd1234');
+  assert.equal(printers.publicView(l[0]).accessCode, undefined); assert.equal(printers.publicView(l[0]).accessCodeSet, true);
+  printers.update(l[0].id, { name: 'Shop', accessCode: '' }); assert.equal(printers.get(l[0].id).accessCode, 'abcd1234', 'blank code keeps the saved one');
+  assert.throws(() => printers.update(l[0].id, { ip: '' }), /IP address is required/);
+  printers.remove(l[0].id); assert.equal(printers.list().length, 0, 'not copied in again after removing it');
+  assert.throws(() => printers.add({ name: 'x', ip: '1.2.3.4', serial: 'S' }), /access code is required/);
+  assert.throws(() => settings.update({ queue: { pollSeconds: 5 } }), /15 to 3600/);
 });

@@ -1,2 +1,2 @@
-{ "name": "meshhub", "version": "0.2.0", "private": true, "description": "Search all 3D printable model marketplaces at once, keep a model library, send prints to a Bambu Lab printer",
+{ "name": "meshhub", "version": "0.3.0", "private": true, "description": "Search all 3D printable model marketplaces at once, keep a model library, send prints to a Bambu Lab printer",
   "scripts": { "start": "node server.js", "test": "node --test test/*.test.js", "test:live": "node test.js", "icons": "node tools/make-icons.js" }, "engines": { "node": ">=18" } }

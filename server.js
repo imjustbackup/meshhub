@@ -19,6 +19,8 @@ const library = require('./lib/library');
 const watches = require('./lib/watches');
 const queue = require('./lib/queue');
 const bambu = require('./lib/bambu');
+const printers = require('./lib/printers');
+const { createRunner } = require('./lib/runner');
 const { analyze } = require('./lib/mesh');
 const { describePhoto } = require('./lib/photo');
 const { fromAnalysis } = require('./lib/estimate');
@@ -122,11 +124,26 @@ function printablePlate(a) {
   const plate = (a.plates || []).find((p) => p.hasGcode);
   return plate ? plate.index : null;
 }
-async function printLibraryEntry(entry, plate) {
+async function printLibraryEntry(printer, entry, plate) {
+  if (!entry) throw new Error('The model file is no longer in the library. Remove this job and add the model again.');
   const p = plate || printablePlate(entry.analysis);
   if (!p) throw new Error('Only sliced 3MF files can be sent to a Bambu printer. In Bambu Studio use "Export plate sliced file", then add that file.');
-  return bambu.print(settings.get().bambu, { data: library.readFile(entry), fileName: entry.file, plate: p });
+  return bambu.print(printers.cfg(printer), { data: library.readFile(entry), fileName: entry.file, plate: p });
 }
+const isPrintable = (q) => !!printablePlate(library.get(q.libraryId)?.analysis);
+
+// The print queue runner: watches the printers and starts the next job (lib/runner.js).
+const runner = createRunner({
+  queue, printers, isPrintable,
+  status: (cfg) => bambu.status(cfg),
+  print: (printer, item) => printLibraryEntry(printer, library.get(item.libraryId), null),
+  options: () => settings.get().queue,
+  notify: (text) => (settings.get().alerts.ntfyUrl ? watches.ntfy(settings.get().alerts.ntfyUrl, text) : null),
+});
+const queueState = () => ({
+  queue: queue.list(), printers: printers.list().map(printers.publicView),
+  auto: settings.get().queue,
+});
 
 // --- HTTP helpers ------------------------------------------------------------
 const MIME = {
@@ -260,16 +277,45 @@ async function api(req, res, u) {
     if (!seg[3] && M === 'GET') return send(res, 200, withInfo(e));
   }
 
-  // Bambu printer
+  // Printers
+  if (p === '/api/printers') {
+    if (M === 'GET') return send(res, 200, printers.list().map(printers.publicView));
+    if (M === 'POST') { try { return send(res, 200, printers.publicView(printers.add(await readJson(req)))); } catch (e) { return send(res, 400, { error: e.message }); } }
+  }
+  if (seg[1] === 'printers' && seg[2]) {
+    const pr = printers.get(seg[2]);
+    if (!pr) return send(res, 404, { error: 'No such printer' });
+    if (!seg[3] && M === 'PATCH') { try { return send(res, 200, printers.publicView(printers.update(pr.id, await readJson(req)))); } catch (e) { return send(res, 400, { error: e.message }); } }
+    if (!seg[3] && M === 'DELETE') {
+      if (pr.currentItemId) return send(res, 409, { error: `${pr.name} is printing a job from the queue. Remove it after the job ends.` });
+      printers.remove(pr.id);
+      for (const q of queue.list()) if (q.printerId === pr.id) queue.setPrinter(q.id, null); // back to any free printer
+      return send(res, 200, { ok: true });
+    }
+    if (seg[3] === 'status' && M === 'GET') {
+      try { const st = await bambu.status(printers.cfg(pr)); runner.observe(pr, st); return send(res, 200, st); }
+      catch (e) { return send(res, 200, { connected: false, error: e.message }); }
+    }
+    if (seg[3] === 'cleared' && M === 'POST') {
+      await runner.plateCleared(pr.id);
+      if (settings.get().queue.autoAdvance) runner.poll().catch(() => {}); // start the next job now, not at the next check
+      return send(res, 200, queueState());
+    }
+  }
+
+  // Older single-printer routes: they use the first printer (or the one named).
   if (p === '/api/bambu/status') {
-    try { return send(res, 200, await bambu.status(settings.get().bambu)); }
+    const pr = printers.list()[0];
+    if (!pr) return send(res, 200, { connected: false, error: 'Add your printer first (Settings > Printers)' });
+    try { return send(res, 200, await bambu.status(printers.cfg(pr))); }
     catch (e) { return send(res, 200, { connected: false, error: e.message }); }
   }
   if (p === '/api/bambu/print' && M === 'POST') {
     const b = await readJson(req);
     const e = library.get(b.libraryId);
     if (!e) return send(res, 404, { error: 'Not in library' });
-    try { return send(res, 200, { ok: true, ...(await printLibraryEntry(e, b.plate)) }); }
+    if (!b.plate && !printablePlate(e.analysis)) return send(res, 409, { error: 'Only sliced 3MF files can be sent to a Bambu printer. In Bambu Studio use "Export plate sliced file", then add that file.' });
+    try { return send(res, 200, { ok: true, ...(await runner.direct(b.printerId, (pr) => printLibraryEntry(pr, e, b.plate), { plateCleared: !!b.plateCleared })) }); }
     catch (err) { return send(res, 409, { error: err.message }); }
   }
 
@@ -278,21 +324,56 @@ async function api(req, res, u) {
     if (M === 'GET') return send(res, 200, queue.list());
     if (M === 'POST') { const b = await readJson(req); return send(res, 200, { added: queue.add(b.items), queue: queue.list() }); }
   }
+  if (p === '/api/queue/state' && M === 'GET') {
+    runner.viewed();
+    if (u.searchParams.get('check') === '1') await runner.poll().catch(() => {});
+    return send(res, 200, queueState());
+  }
+  if (p === '/api/queue/auto' && M === 'POST') {
+    const b = await readJson(req);
+    try { settings.update({ queue: b }); } catch (e) { return send(res, 400, { error: e.message }); }
+    if (settings.get().queue.autoAdvance) runner.poll().catch(() => {});
+    return send(res, 200, queueState());
+  }
   if (p === '/api/queue/download-all' && M === 'POST') {
     await queue.downloadAll(async (q) => (await addToLibrary(q)).entry);
     return send(res, 200, queue.list());
   }
+  if (p === '/api/queue/reorder' && M === 'POST') { queue.reorder((await readJson(req)).ids); return send(res, 200, queue.list()); }
   if (p === '/api/queue/print-next' && M === 'POST') {
+    const b = await readJson(req);
     try {
-      const sent = await queue.printNext((x) => !!printablePlate(library.get(x.libraryId)?.analysis),
-        (x) => printLibraryEntry(library.get(x.libraryId), null));
-      return send(res, 200, { ok: true, sent, queue: queue.list() });
-    } catch (e) { return send(res, 409, { error: e.message, queue: queue.list() }); }
+      const r = await runner.start({ printerId: b.printerId, plateCleared: !!b.plateCleared });
+      return send(res, 200, { ok: true, sent: r.item, printer: r.printer, ...queueState() });
+    } catch (e) { return send(res, 409, { error: e.message, ...queueState() }); }
   }
   if (p === '/api/queue/clear-done' && M === 'POST') { queue.clearDone(); return send(res, 200, queue.list()); }
   if (seg[1] === 'queue' && seg[2]) {
-    if (M === 'DELETE' && !seg[3]) { queue.remove(seg[2]); return send(res, 200, queue.list()); }
-    if (M === 'POST' && (seg[3] === 'up' || seg[3] === 'down')) { queue.move(seg[2], seg[3] === 'up' ? -1 : 1); return send(res, 200, queue.list()); }
+    const id = seg[2];
+    if (!queue.get(id)) return send(res, 404, { error: 'That job is not in the queue any more.', queue: queue.list() });
+    if (M === 'DELETE' && !seg[3]) { try { queue.remove(id); } catch (e) { return send(res, 409, { error: e.message, queue: queue.list() }); } return send(res, 200, queue.list()); }
+    if (M === 'PATCH' && !seg[3]) {
+      const b = await readJson(req);
+      if (b.printerId !== undefined) {
+        if (b.printerId && !printers.get(b.printerId)) return send(res, 400, { error: 'No such printer' });
+        queue.setPrinter(id, b.printerId);
+      }
+      if (b.hold !== undefined) queue.setHold(id, b.hold);
+      return send(res, 200, queue.list());
+    }
+    if (M === 'POST') {
+      if (seg[3] === 'up' || seg[3] === 'down') { queue.move(id, seg[3] === 'up' ? -1 : 1); return send(res, 200, queue.list()); }
+      if (seg[3] === 'top') { queue.toTop(id); return send(res, 200, queue.list()); }
+      if (seg[3] === 'copy') { queue.copy(id); return send(res, 200, queue.list()); }
+      if (seg[3] === 'again') { queue.again(id); return send(res, 200, queue.list()); }
+      if (seg[3] === 'print') {
+        const b = await readJson(req);
+        try {
+          const r = await runner.start({ itemId: id, printerId: b.printerId, plateCleared: !!b.plateCleared });
+          return send(res, 200, { ok: true, sent: r.item, printer: r.printer, ...queueState() });
+        } catch (e) { return send(res, 409, { error: e.message, ...queueState() }); }
+      }
+    }
   }
   return send(res, 404, { error: 'Unknown API route' });
 }
@@ -332,10 +413,12 @@ function start(port = process.env.PORT || 3000) {
       const miss = missingKeys(s);
       console.log(`  ${s.access === 'link' ? '↗' : miss.length ? '✗' : '✓'} ${s.name}${miss.length ? ' (set ' + miss.join(', ') + ')' : ''}`);
     }
-    if (!settings.get().bambu.ip) console.log('  Bambu printer: not set up yet (Settings in the app)');
+    const ps = printers.list();
+    console.log(ps.length ? `  Printers: ${ps.map((x) => x.name).join(', ')}${settings.get().queue.autoAdvance ? ' (print queue auto-start on)' : ''}` : '  Bambu printer: not set up yet (Settings in the app)');
+    runner.startTimer();
     watches.startScheduler(() => settings.get().alerts.everyHours, searchAll,
       (t) => (settings.get().alerts.ntfyUrl ? watches.ntfy(settings.get().alerts.ntfyUrl, t) : Promise.resolve()));
   });
 }
 if (require.main === module) start();
-module.exports = { searchAll, SOURCES, server, start };
+module.exports = { searchAll, SOURCES, server, start, runner };

@@ -451,17 +451,21 @@ async function uploadFile(f, it) {
 }
 
 // ---------------- printer ----------------
+let MY_PRINTERS = [];
+async function loadPrinters() { try { MY_PRINTERS = await api('/api/printers'); } catch { /* offline */ } return MY_PRINTERS; }
 async function sendToPrinter(entry, msgEl) {
-  if (!SETTINGS.bambu.ip || !SETTINGS.bambu.accessCodeSet || !SETTINGS.bambu.serial) {
-    msgEl.innerHTML = '<span class="text-amber-300">Set up your Bambu printer in Settings first (IP address, access code, serial).</span>'; return;
-  }
-  if (!confirm(`Start printing "${entry.title}" on your Bambu printer now?\n\nCheck the plate is clear and the right filament is loaded.`)) return;
+  await loadPrinters();
+  if (!MY_PRINTERS.length) { msgEl.innerHTML = '<span class="text-amber-300">Add your Bambu printer in Settings first (IP address, access code, serial).</span>'; return; }
+  const where = MY_PRINTERS.length > 1 ? 'the first free printer' : MY_PRINTERS[0].name;
+  if (!confirm(`Start printing "${entry.title}" on ${where} now?\n\nCheck the plate is clear and the right filament is loaded.`)) return;
   msgEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending to the printer…';
-  try { const r = await api('/api/bambu/print', { json: { libraryId: entry.id } }); msgEl.innerHTML = `<span class="text-emerald-400">Sent. The printer is starting plate ${r.plate}.</span>`; }
+  try { const r = await api('/api/bambu/print', { json: { libraryId: entry.id, plateCleared: true } }); msgEl.innerHTML = `<span class="text-emerald-400">Sent. ${esc(r.printer)} is starting plate ${r.plate}.</span>`; }
   catch (e) { msgEl.innerHTML = `<span class="text-red-400">${esc(e.message)}</span>`; }
 }
 
 // ---------------- queue ----------------
+let QSTATE = { queue: [], printers: [], auto: { autoAdvance: false, requireBedClear: true, pollSeconds: 60 } };
+let qTimer = null;
 async function addToQueue(items, libEntries = []) {
   const payload = items.map((it) => ({ ...metaOf(it), sourceKey: keyOf(it) }))
     .concat(libEntries.map((e) => ({ libraryId: e.id, title: e.title, image: e.image, pageUrl: e.sources[0]?.url })));
@@ -471,26 +475,117 @@ async function addToQueue(items, libEntries = []) {
 $('selQueueBtn').onclick = async () => {
   const n = await addToQueue([...selected.values()]);
   selected.clear(); renderSelBar(); renderGrid();
-  $('queuePanel').classList.remove('hidden'); $('qMsg').textContent = `${n.length} added.`;
+  openQueue(); $('qMsg').textContent = `${n.length} added.`;
 };
-async function loadQueue() { try { renderQueue(await api('/api/queue')); } catch { /* offline */ } }
-const QS = { waiting: ['Waiting to download', 'bg-slate-700'], downloading: ['Downloading…', 'bg-sky-600'], ready: ['Downloaded', 'bg-emerald-700'],
-  needs_file: ['Download it on the site', 'bg-amber-500 text-black'], error: ['Problem', 'bg-red-600'], printing: ['Sending…', 'bg-sky-600'], sent: ['Sent to printer', 'bg-emerald-500 text-black'] };
+function openQueue() { $('queuePanel').classList.remove('hidden'); loadQueue(); }
+async function loadQueue(check = false) {
+  try { renderQueueState(await api('/api/queue/state' + (check ? '?check=1' : ''))); } catch { /* offline */ }
+  clearTimeout(qTimer);
+  // keep the page fresh while the queue is open
+  if (!$('queuePanel').classList.contains('hidden')) qTimer = setTimeout(() => loadQueue(), 15000);
+}
+const QS = { waiting: ['Waiting to download', 'bg-slate-700'], downloading: ['Downloading…', 'bg-sky-600'], ready: ['Ready', 'bg-emerald-700'],
+  needs_file: ['Download it on the site', 'bg-amber-500 text-black'], error: ['Problem', 'bg-red-600'], sending: ['Sending to printer…', 'bg-sky-600'],
+  printing: ['Printing', 'bg-sky-500 text-black'], done: ['Printed', 'bg-emerald-500 text-black'], failed: ['Print failed', 'bg-red-600'], sent: ['Sent to printer', 'bg-emerald-500 text-black'] };
+const PS = { IDLE: ['Free', 'bg-emerald-600'], FINISH: ['Finished', 'bg-emerald-600'], FAILED: ['Last print failed', 'bg-red-600'], RUNNING: ['Printing', 'bg-sky-500 text-black'],
+  PREPARE: ['Starting', 'bg-sky-600'], SLICING: ['Slicing', 'bg-sky-600'], PAUSE: ['Paused', 'bg-amber-500 text-black'], UNKNOWN: ['Unknown', 'bg-slate-700'] };
+const pName = (id) => QSTATE.printers.find((p) => p.id === id)?.name || 'a removed printer';
+function renderQueueState(st) {
+  QSTATE = st; MY_PRINTERS = st.printers;
+  $('qAuto').checked = !!st.auto.autoAdvance; $('qWaitPlate').checked = st.auto.requireBedClear !== false;
+  $('qAutoNote').textContent = !st.printers.length ? 'Add your printer in Settings to print from the queue.'
+    : st.auto.autoAdvance ? `On. MeshHub checks the printers every ${st.auto.pollSeconds} seconds${st.auto.requireBedClear !== false ? ' and waits for Plate cleared between prints' : ' and starts the next job as soon as one finishes'}.`
+      : 'Off. Press Print next, or ▶ on a job, to start one.';
+  $('qPrinters').innerHTML = st.printers.map((p) => {
+    const job = p.currentItemId && st.queue.find((q) => q.id === p.currentItemId);
+    const busy = ['RUNNING', 'PREPARE', 'SLICING', 'PAUSE'].includes(p.state);
+    const s = p.lastError ? ['Not reachable', 'bg-red-600'] : p.currentItemId && !busy ? ['Starting a job', 'bg-sky-600'] : PS[p.state] || ['Not checked yet', 'bg-slate-700'];
+    return `<div class="bg-slate-950 rounded-lg p-2 text-sm">
+      <div class="flex flex-wrap items-center gap-2"><i class="fa-solid fa-print text-slate-400"></i><b>${esc(p.name)}</b><span class="badge ${s[1]}">${s[0]}</span>
+        ${busy && p.percent != null ? `<span class="text-xs text-slate-300">${p.percent}%${p.remainingMin != null ? ` · ${dur(p.remainingMin * 60)} left` : ''}</span>` : ''}
+        ${p.enabled === false ? '<span class="badge bg-slate-700">Turned off in MeshHub</span>' : ''}</div>
+      ${job ? `<div class="text-xs text-slate-300 mt-1">Job: ${esc(job.title)}</div>` : p.job && busy ? `<div class="text-xs text-slate-300 mt-1">Job: ${esc(p.job)} (not from the queue)</div>` : ''}
+      ${p.lastError ? `<div class="text-xs text-red-400 mt-1">${esc(p.lastError)}</div>` : ''}
+      ${p.needsClear && !busy && !p.currentItemId ? `<div class="flex flex-wrap items-center gap-2 mt-2"><span class="text-xs text-amber-300">A print is on the plate.${st.auto.requireBedClear === false ? '' : ' Take it off, then press:'}</span><button class="btn btn-o" data-p-clear="${esc(p.id)}"><i class="fa-solid fa-check"></i> Plate cleared</button></div>` : ''}
+      ${st.printers.length > 1 ? `<div class="mt-2"><button class="btn" data-p-next="${esc(p.id)}"><i class="fa-solid fa-print"></i> Print next on ${esc(p.name)}</button></div>` : ''}
+    </div>`;
+  }).join('');
+  renderQueue(st.queue);
+}
 function renderQueue(l) {
-  $('queueCount').textContent = l.filter((q) => q.status !== 'sent').length;
-  $('qList').innerHTML = l.length ? l.map((q, i) => `<div class="bg-slate-950 rounded-lg p-2 flex gap-2 items-start">
-    <span class="text-slate-500 text-xs w-5 pt-1">${i + 1}</span>
+  QSTATE.queue = l;
+  const multi = QSTATE.printers.length > 1;
+  const DONE = ['done', 'failed', 'sent'], ACTIVE = ['sending', 'printing'];
+  $('queueCount').textContent = l.filter((q) => !DONE.includes(q.status)).length;
+  let n = 0;
+  $('qList').innerHTML = l.length ? l.map((q) => {
+    const done = DONE.includes(q.status), active = ACTIVE.includes(q.status);
+    const num = done || active ? '' : ++n;
+    return `<div class="bg-slate-950 rounded-lg p-2 flex gap-2 items-start ${done ? 'opacity-60' : ''}">
+    <span class="text-slate-500 text-xs w-5 pt-1">${active ? '<i class="fa-solid fa-print text-sky-400"></i>' : done ? '<i class="fa-solid fa-check"></i>' : num}</span>
     <div class="flex-1 min-w-0"><div class="text-sm truncate">${q.pageUrl ? `<a target="_blank" rel="noopener" class="hover:text-orange-400" href="${esc(q.pageUrl)}">${esc(q.title)}</a>` : esc(q.title)}</div>
-      <div class="flex flex-wrap gap-1 mt-1"><span class="badge ${QS[q.status][1]}">${QS[q.status][0]}</span>${q.site ? `<span class="badge bg-slate-700">${esc(q.site)}</span>` : ''}</div>
+      <div class="flex flex-wrap gap-1 mt-1"><span class="badge ${(QS[q.status] || QS.error)[1]}">${(QS[q.status] || [q.status])[0]}</span>
+        ${q.hold ? '<span class="badge bg-amber-500 text-black">On hold</span>' : ''}
+        ${q.startedOn && (active || done) ? `<span class="badge bg-slate-700">${esc(pName(q.startedOn))}</span>` : ''}
+        ${q.site ? `<span class="badge bg-slate-700">${esc(q.site)}</span>` : ''}</div>
+      ${multi && !done && !active ? `<label class="text-xs text-slate-400 flex items-center gap-1 mt-1">Printer <select class="inp" style="width:auto;padding-top:0;padding-bottom:0" data-q-printer="${esc(q.id)}"><option value="">Any free printer</option>${QSTATE.printers.map((p) => `<option value="${esc(p.id)}" ${p.id === q.printerId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
       ${q.error ? `<div class="text-xs ${q.status === 'needs_file' ? 'text-amber-300' : 'text-red-400'} mt-1">${esc(q.error)}</div>` : ''}</div>
-    <div class="flex gap-1"><button class="btn" data-q-up="${esc(q.id)}" title="Move up"><i class="fa-solid fa-arrow-up"></i></button><button class="btn" data-q-down="${esc(q.id)}" title="Move down"><i class="fa-solid fa-arrow-down"></i></button><button class="btn" data-q-del="${esc(q.id)}" title="Remove"><i class="fa-solid fa-xmark"></i></button></div>
-  </div>`).join('') : '<p class="text-sm text-slate-500">Empty. Tick “Pick” on results, then “Add to print queue”.</p>';
+    <div class="flex flex-wrap gap-1 justify-end max-w-[11rem]">
+      ${q.status === 'ready' ? `<button class="btn" data-q-go="${esc(q.id)}" title="Print this one now"><i class="fa-solid fa-play"></i></button>` : ''}
+      ${done ? `<button class="btn" data-q-again="${esc(q.id)}" title="Print again"><i class="fa-solid fa-rotate-left"></i></button>` : ''}
+      ${!done && !active ? `<button class="btn" data-q-top="${esc(q.id)}" title="Make this next"><i class="fa-solid fa-angles-up"></i></button><button class="btn" data-q-up="${esc(q.id)}" title="Move up"><i class="fa-solid fa-arrow-up"></i></button><button class="btn" data-q-down="${esc(q.id)}" title="Move down"><i class="fa-solid fa-arrow-down"></i></button>
+        <button class="btn" data-q-hold="${esc(q.id)}" title="${q.hold ? 'Resume' : 'Hold (skip for now)'}"><i class="fa-solid fa-${q.hold ? 'play-circle' : 'pause'}"></i></button>` : ''}
+      <button class="btn" data-q-copy="${esc(q.id)}" title="Add another copy"><i class="fa-solid fa-clone"></i></button>
+      ${active ? '' : `<button class="btn" data-q-del="${esc(q.id)}" title="Remove"><i class="fa-solid fa-xmark"></i></button>`}</div>
+  </div>`;
+  }).join('') : '<p class="text-sm text-slate-500">Empty. Tick “Pick” on results, then “Add to print queue”, or press Queue on a model in your library.</p>';
+}
+const qErr = (e) => { if (e.body?.queue) (e.body.printers ? renderQueueState(e.body) : renderQueue(e.body.queue)); $('qMsg').innerHTML = `<span class="text-red-400">${esc(e.message)}</span>`; };
+async function startJob(url, body, what) {
+  if (!QSTATE.printers.length) { $('qMsg').innerHTML = '<span class="text-amber-300">Add your Bambu printer in Settings first.</span>'; return; }
+  if (!confirm(`${what}\n\nCheck the plate is clear and the right filament is loaded.`)) return;
+  $('qMsg').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending…';
+  try {
+    const r = await api(url, { json: { ...body, plateCleared: true } }); renderQueueState(r);
+    $('qMsg').innerHTML = `<span class="text-emerald-400">Started "${esc(r.sent.title)}" on ${esc(r.printer.name)}.</span>`;
+  } catch (e) { qErr(e); }
 }
 $('qList').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.qDel) renderQueue(await api('/api/queue/' + b.dataset.qDel, { method: 'DELETE' }));
-  if (b.dataset.qUp) renderQueue(await api(`/api/queue/${b.dataset.qUp}/up`, { method: 'POST' }));
-  if (b.dataset.qDown) renderQueue(await api(`/api/queue/${b.dataset.qDown}/down`, { method: 'POST' }));
+  const d = b.dataset; $('qMsg').textContent = '';
+  try {
+    if (d.qDel) renderQueue(await api('/api/queue/' + d.qDel, { method: 'DELETE' }));
+    for (const k of ['up', 'down', 'top', 'copy', 'again']) {
+      const id = d['q' + k[0].toUpperCase() + k.slice(1)];
+      if (id) renderQueue(await api(`/api/queue/${id}/${k}`, { method: 'POST' }));
+    }
+    if (d.qHold) { const q = QSTATE.queue.find((x) => x.id === d.qHold); renderQueue(await api('/api/queue/' + d.qHold, { method: 'PATCH', json: { hold: !q?.hold } })); }
+    if (d.qGo) { const q = QSTATE.queue.find((x) => x.id === d.qGo); await startJob(`/api/queue/${d.qGo}/print`, {}, `Print "${q?.title}" now${q?.printerId ? ' on ' + pName(q.printerId) : ''}?`); }
+  } catch (err) { qErr(err); }
+};
+$('qList').onchange = async (e) => {
+  const s = e.target.closest('[data-q-printer]'); if (!s) return;
+  try { renderQueue(await api('/api/queue/' + s.dataset.qPrinter, { method: 'PATCH', json: { printerId: s.value || null } })); } catch (err) { qErr(err); }
+};
+$('qPrinters').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.pClear) {
+    b.disabled = true;
+    try { renderQueueState(await api(`/api/printers/${b.dataset.pClear}/cleared`, { method: 'POST' })); $('qMsg').innerHTML = QSTATE.auto.autoAdvance ? '<span class="text-emerald-400">Thanks. The next job will start in a moment.</span>' : 'Thanks. Press Print next when you are ready.'; setTimeout(() => loadQueue(), 4000); }
+    catch (err) { qErr(err); b.disabled = false; }
+  }
+  if (b.dataset.pNext) await startJob('/api/queue/print-next', { printerId: b.dataset.pNext }, `Send the next ready job to ${pName(b.dataset.pNext)} and start it?`);
+};
+async function setAuto(patch) {
+  try { renderQueueState(await api('/api/queue/auto', { json: patch })); } catch (e) { qErr(e); loadQueue(); }
+}
+$('qAuto').onchange = () => {
+  if ($('qAuto').checked && !confirm('Turn on auto-start?\n\nMeshHub will send the next ready job to a printer as soon as it is free' + ($('qWaitPlate').checked ? ' and you have pressed Plate cleared.' : '. The plate wait is off, so make sure the plate really is clear each time.') + '\n\nCheck the right filament is loaded for the jobs in the queue.')) { $('qAuto').checked = false; return; }
+  setAuto({ autoAdvance: $('qAuto').checked });
+};
+$('qWaitPlate').onchange = () => {
+  if (!$('qWaitPlate').checked && !confirm('Stop waiting for Plate cleared?\n\nWith auto-start on, the next job will start as soon as a print finishes, even if the last print is still on the plate. Only do this if your plate clears itself.')) { $('qWaitPlate').checked = true; return; }
+  setAuto({ requireBedClear: $('qWaitPlate').checked });
 };
 $('qDownload').onclick = async () => {
   $('qDownload').disabled = true; $('qMsg').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Downloading everything…';
@@ -502,12 +597,8 @@ $('qDownload').onclick = async () => {
   } catch (e) { $('qMsg').innerHTML = `<span class="text-red-400">${esc(e.message)}</span>`; }
   $('qDownload').disabled = false;
 };
-$('qPrint').onclick = async () => {
-  if (!confirm('Send the next ready model to your Bambu printer and start it?\n\nCheck the plate is clear and the right filament is loaded.')) return;
-  $('qMsg').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending…';
-  try { const r = await api('/api/queue/print-next', { method: 'POST' }); renderQueue(r.queue); $('qMsg').innerHTML = `<span class="text-emerald-400">Started "${esc(r.sent.title)}". Press Print next again when the plate is clear.</span>`; }
-  catch (e) { if (e.body?.queue) renderQueue(e.body.queue); $('qMsg').innerHTML = `<span class="text-red-400">${esc(e.message)}</span>`; }
-};
+$('qPrint').onclick = () => startJob('/api/queue/print-next', {}, `Send the next ready job to ${QSTATE.printers.length > 1 ? 'the first free printer' : QSTATE.printers[0]?.name || 'your printer'} and start it?`);
+$('qCheck').onclick = async () => { $('qMsg').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Checking the printers…'; await loadQueue(true); $('qMsg').textContent = ''; };
 $('qClear').onclick = async () => renderQueue(await api('/api/queue/clear-done', { method: 'POST' }));
 
 // ---------------- settings ----------------
@@ -529,17 +620,24 @@ function openSettings() {
       <label>Infill %<input class="inp" name="infill" type="number" min="0" max="100" value="${Math.round(s.estimate.infill * 100)}"></label>
       <label>Printer speed<select class="inp" name="speed">${opt('fast', s.estimate.speed, 'Fast (Bambu class)')}${opt('standard', s.estimate.speed, 'Standard (60 mm/s)')}</select></label></div>
     </section>
-    <section><h4 class="font-semibold mb-1">Bambu Lab printer (send to printer)</h4>
-      <p class="text-xs text-slate-400 mb-2">On the printer screen: Settings › Network shows the IP address and access code; Settings › Device shows the serial. The printer and NAS must be on the same network. Newer firmware may need “LAN Only Mode” and “Developer Mode” turned on.</p>
-      <div class="grid grid-cols-3 gap-2">
-        <label>IP address<input class="inp" name="ip" value="${esc(s.bambu.ip)}" placeholder="192.168.1.50"></label>
-        <label>Serial<input class="inp" name="serial" value="${esc(s.bambu.serial)}"></label>
-        <label>Access code<input class="inp" name="accessCode" type="password" placeholder="${s.bambu.accessCodeSet ? 'saved (leave blank to keep)' : '8 characters'}"></label></div>
-      <div class="flex flex-wrap gap-3 mt-2"><label class="flex items-center gap-1"><input type="checkbox" name="useAms" ${s.bambu.useAms ? 'checked' : ''}> Use AMS</label>
-        <label class="flex items-center gap-1"><input type="checkbox" name="bedLeveling" ${s.bambu.bedLeveling ? 'checked' : ''}> Bed levelling</label>
-        <label class="flex items-center gap-1"><input type="checkbox" name="timelapse" ${s.bambu.timelapse ? 'checked' : ''}> Timelapse</label>
-        <button type="button" class="btn" id="testPrinter">Test connection</button></div>
+    <section><h4 class="font-semibold mb-1">Bambu Lab printers (send to printer, print queue)</h4>
+      <p class="text-xs text-slate-400 mb-2">On the printer screen: Settings › Network shows the IP address and access code; Settings › Device shows the serial. The printers and NAS must be on the same network. Newer firmware may need “LAN Only Mode” and “Developer Mode” turned on. Add each printer you have; the print queue uses whichever is free.</p>
+      <div id="prList" class="space-y-1"></div>
+      <div id="prForm" class="hidden bg-slate-950 rounded-lg p-2 mt-2">
+        <div class="grid grid-cols-2 gap-2">
+          <label>Name<input class="inp" name="pf_name" placeholder="P1S in the shop"></label>
+          <label>IP address<input class="inp" name="pf_ip" placeholder="192.168.1.50"></label>
+          <label>Serial<input class="inp" name="pf_serial"></label>
+          <label>Access code<input class="inp" name="pf_access" type="password"></label></div>
+        <div class="flex flex-wrap gap-3 mt-2"><label class="flex items-center gap-1"><input type="checkbox" name="pf_ams"> Use AMS</label>
+          <label class="flex items-center gap-1"><input type="checkbox" name="pf_level" checked> Bed levelling</label>
+          <label class="flex items-center gap-1"><input type="checkbox" name="pf_tl"> Timelapse</label>
+          <label class="flex items-center gap-1" title="Turned off: the queue won't send jobs to it"><input type="checkbox" name="pf_on" checked> Use for the queue</label></div>
+        <div class="flex gap-2 mt-2"><button type="button" class="btn btn-o" id="prSave">Save printer</button><button type="button" class="btn" id="prCancel">Cancel</button></div>
+      </div>
+      <button type="button" class="btn mt-2" id="prAdd"><i class="fa-solid fa-plus"></i> Add printer</button>
       <div id="printerMsg" class="text-xs mt-1"></div>
+      <label class="block mt-2">Print queue: check the printers every (seconds)<input class="inp" name="pollSeconds" type="number" min="15" max="3600" step="5" value="${s.queue?.pollSeconds ?? 60}"></label>
     </section>
     <section><h4 class="font-semibold mb-1">Photo search</h4>
       <p class="text-xs text-slate-400 mb-2">Uses Claude (Anthropic API) to describe your photo. Each photo costs a small amount on your Anthropic account. Get a key at console.anthropic.com.</p>
@@ -555,10 +653,48 @@ function openSettings() {
   </form>`);
   const f = $('setForm'); const F = (n) => f.elements.namedItem(n);
   F('preset').onchange = () => { const p = PRINTERS[F('preset').value]; if (p && F('preset').value !== 'custom') { F('bed_x').value = p.bed.x; F('bed_y').value = p.bed.y; F('bed_z').value = p.bed.z; } };
-  $('testPrinter').onclick = async () => {
-    $('printerMsg').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Save first if you changed anything. Checking…';
-    const r = await api('/api/bambu/status').catch((e) => ({ error: e.message }));
-    $('printerMsg').innerHTML = r.connected ? `<span class="text-emerald-400">Connected. Printer state: ${esc(r.state)}${r.job ? ' (' + esc(r.job) + ')' : ''}${r.note ? '. ' + esc(r.note) : ''}</span>` : `<span class="text-red-400">${esc(r.error || 'Not connected')}</span>`;
+  let editing = null;
+  const showPrinters = async () => {
+    await loadPrinters();
+    $('prList').innerHTML = MY_PRINTERS.length ? MY_PRINTERS.map((p) => `<div class="flex flex-wrap items-center gap-2 bg-slate-950 rounded-lg p-2">
+      <b>${esc(p.name)}</b><span class="text-xs text-slate-400">${esc(p.ip)} · ${esc(p.serial)}${p.enabled === false ? ' · off for the queue' : ''}</span>
+      <span class="flex-1"></span><button type="button" class="btn" data-pr-test="${esc(p.id)}">Test</button><button type="button" class="btn" data-pr-edit="${esc(p.id)}">Edit</button><button type="button" class="btn" data-pr-del="${esc(p.id)}"><i class="fa-solid fa-trash"></i></button></div>`).join('')
+      : '<p class="text-xs text-amber-300">No printer yet. Press Add printer.</p>';
+  };
+  const openForm = (p) => {
+    editing = p ? p.id : null;
+    F('pf_name').value = p?.name || (MY_PRINTERS.length ? `Printer ${MY_PRINTERS.length + 1}` : 'Printer 1'); F('pf_ip').value = p?.ip || ''; F('pf_serial').value = p?.serial || '';
+    F('pf_access').value = ''; F('pf_access').placeholder = p?.accessCodeSet ? 'saved (leave blank to keep)' : '8 characters';
+    F('pf_ams').checked = !!p?.useAms; F('pf_level').checked = p ? p.bedLeveling !== false : true; F('pf_tl').checked = !!p?.timelapse; F('pf_on').checked = p ? p.enabled !== false : true;
+    $('prForm').classList.remove('hidden'); $('prAdd').classList.add('hidden');
+  };
+  const closeForm = () => { editing = null; $('prForm').classList.add('hidden'); $('prAdd').classList.remove('hidden'); };
+  showPrinters();
+  $('prAdd').onclick = () => openForm(null);
+  $('prCancel').onclick = closeForm;
+  $('prSave').onclick = async () => {
+    const body = { name: F('pf_name').value.trim(), ip: F('pf_ip').value.trim(), serial: F('pf_serial').value.trim(), accessCode: F('pf_access').value.trim(),
+      useAms: F('pf_ams').checked, bedLeveling: F('pf_level').checked, timelapse: F('pf_tl').checked, enabled: F('pf_on').checked };
+    try {
+      const p = await api(editing ? '/api/printers/' + editing : '/api/printers', { method: editing ? 'PATCH' : 'POST', json: body });
+      closeForm(); await showPrinters();
+      $('printerMsg').innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Saved ${esc(p.name)}. Checking the connection…`;
+      const r = await api(`/api/printers/${p.id}/status`).catch((e) => ({ error: e.message }));
+      $('printerMsg').innerHTML = r.connected ? `<span class="text-emerald-400">${esc(p.name)} connected. State: ${esc(r.state)}${r.note ? '. ' + esc(r.note) : ''}</span>` : `<span class="text-red-400">${esc(p.name)} saved, but: ${esc(r.error || 'not connected')}</span>`;
+    } catch (err) { $('printerMsg').innerHTML = `<span class="text-red-400">${esc(err.message)}</span>`; }
+  };
+  $('prList').onclick = async (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    const p = MY_PRINTERS.find((x) => x.id === (b.dataset.prTest || b.dataset.prEdit || b.dataset.prDel)); if (!p) return;
+    if (b.dataset.prEdit) openForm(p);
+    if (b.dataset.prTest) {
+      $('printerMsg').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Checking…';
+      const r = await api(`/api/printers/${p.id}/status`).catch((e) => ({ error: e.message }));
+      $('printerMsg').innerHTML = r.connected ? `<span class="text-emerald-400">${esc(p.name)} connected. State: ${esc(r.state)}${r.job ? ' (' + esc(r.job) + ')' : ''}${r.note ? '. ' + esc(r.note) : ''}</span>` : `<span class="text-red-400">${esc(r.error || 'Not connected')}</span>`;
+    }
+    if (b.dataset.prDel && confirm(`Remove ${p.name} from MeshHub? Jobs set to it go back to "any free printer".`)) {
+      try { await api('/api/printers/' + p.id, { method: 'DELETE' }); showPrinters(); } catch (err) { $('printerMsg').innerHTML = `<span class="text-red-400">${esc(err.message)}</span>`; }
+    }
   };
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -566,7 +702,7 @@ function openSettings() {
       printer: { preset: F('preset').value, bed: { x: +F('bed_x').value, y: +F('bed_y').value, z: +F('bed_z').value } },
       filters: { hideTooBig: F('hideTooBig').checked, hideUnknownSize: F('hideUnknownSize').checked, mergeDuplicates: F('mergeDuplicates').checked },
       estimate: { material: F('material').value, infill: Number(F('infill').value) / 100, speed: F('speed').value },
-      bambu: { ip: F('ip').value.trim(), serial: F('serial').value.trim(), accessCode: F('accessCode').value.trim(), useAms: F('useAms').checked, bedLeveling: F('bedLeveling').checked, timelapse: F('timelapse').checked },
+      queue: { pollSeconds: Number(F('pollSeconds').value) },
       photo: { apiKey: F('apiKey').value.trim(), model: F('model').value.trim() || 'claude-opus-5-5' },
       alerts: { everyHours: Number(F('everyHours').value), ntfyUrl: F('ntfyUrl').value.trim() },
     };

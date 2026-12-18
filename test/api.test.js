@@ -98,7 +98,7 @@ test('library: upload, search, file download, delete, print checks', async () =>
   const file = await fetch(`${base}/api/library/${id}/file`); assert.equal(file.status, 200);
   assert.ok(Buffer.from(await file.arrayBuffer()).equals(sliced));
   // printer not set up -> clear message, nothing crashes
-  r = await call('/api/bambu/print', { json: { libraryId: id } }); assert.equal(r.status, 409); assert.match(r.body.error, /Set the printer IP address/);
+  r = await call('/api/bambu/print', { json: { libraryId: id } }); assert.equal(r.status, 409); assert.match(r.body.error, /Add your printer first/);
   const cube = (await call('/api/library?q=cube')).body[0];
   r = await call('/api/bambu/print', { json: { libraryId: cube.id } }); assert.match(r.body.error, /Only sliced 3MF/);
   r = await call('/api/bambu/status'); assert.equal(r.body.connected, false);
@@ -116,7 +116,7 @@ test('queue over HTTP: add, download all, print next without a printer', async (
   r = await call('/api/queue/download-all', { method: 'POST' });
   assert.equal(r.body[0].status, 'ready'); assert.equal(r.body[1].status, 'needs_file');
   r = await call('/api/queue/print-next', { method: 'POST' });
-  assert.equal(r.status, 409); assert.match(r.body.error, /Set the printer/);
+  assert.equal(r.status, 409); assert.match(r.body.error, /Add your printer first/);
   assert.equal(r.body.queue[0].status, 'ready', 'item stays ready after a failed send');
   r = await call(`/api/queue/${r.body.queue[1].id}/up`, { method: 'POST' }); assert.equal(r.body[0].title, 'MakerWorld one');
   r = await call(`/api/queue/${r.body[0].id}`, { method: 'DELETE' }); assert.equal(r.body.length, 1);

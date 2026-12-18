@@ -112,11 +112,18 @@
 
 <div id="queuePanel" class="panel hidden"><div>
   <div class="flex justify-between mb-2"><h2 class="font-bold text-lg">Print queue</h2><button data-close><i class="fa-solid fa-xmark"></i></button></div>
-  <p class="text-xs text-slate-400 mb-3">Download everything at once, then print one at a time. The printer runs one job, so press "Print next" when the plate is clear.</p>
+  <p class="text-xs text-slate-400 mb-3">Line up prints in the order you want them. Download them all at once, then each printer takes the next ready job when it's free. Use <i class="fa-solid fa-play"></i> on a job to print that one next instead.</p>
+  <div class="bg-slate-950 rounded-lg p-2 mb-3 text-sm space-y-1">
+    <label class="flex items-start gap-2"><input type="checkbox" id="qAuto" class="mt-1"> <span><b>Auto-start</b>: when a printer is free, start the next job by itself</span></label>
+    <label class="flex items-start gap-2"><input type="checkbox" id="qWaitPlate" class="mt-1"> <span>Wait for me to press <b>Plate cleared</b> after each print (recommended: the printer can't clear its own plate)</span></label>
+    <div id="qAutoNote" class="text-xs text-slate-400"></div>
+  </div>
+  <div id="qPrinters" class="space-y-2 mb-3"></div>
   <div class="flex flex-wrap gap-2 mb-3">
     <button id="qDownload" class="btn"><i class="fa-solid fa-download"></i> Download all</button>
     <button id="qPrint" class="btn btn-o"><i class="fa-solid fa-print"></i> Print next</button>
-    <button id="qClear" class="btn">Clear sent</button>
+    <button id="qCheck" class="btn" title="Ask the printers what they're doing now"><i class="fa-solid fa-rotate"></i> Check printers</button>
+    <button id="qClear" class="btn">Clear finished</button>
   </div>
   <div id="qMsg" class="text-sm mb-2"></div>
   <div id="qList" class="space-y-2"></div>
