@@ -1,8 +1,10 @@
 # Run MeshHub on your UGREEN NAS with Tailscale
 
 Same setup as the estimator app (Docker Project plus a Tailscale container), with one difference: the estimator is
-open to the internet so customers can reach it. MeshHub is **private**: only devices signed in to your Tailscale can
-open it, because it can start prints and holds your keys.
+open to the internet so customers can reach it. MeshHub is **not on the internet**, because it can start prints
+and holds your keys. Two groups can open it: devices signed in to your Tailscale, and devices on your home network (port
+8085). To ask both for a password, set `MESHHUB_PASSWORD` in `.env`. For Tailscale only, remove the two `ports` lines
+from `docker-compose.yml`.
 
 ## 1. Get a Tailscale key
 In the [Tailscale admin console](https://login.tailscale.com/admin):
