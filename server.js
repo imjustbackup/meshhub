@@ -175,6 +175,13 @@ function authorized(req) {
   if (!m) return false;
   return Buffer.from(m[1], 'base64').toString('utf8').split(':').slice(1).join(':') === pw;
 }
+// Browsers name the page that sent a change in the Origin header. Refuse changes from other
+// websites, so a page you happen to visit can't start prints or edit settings.
+function fromOtherSite(req) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.headers.origin === undefined) return false;
+  let host; try { host = new URL(req.headers.origin).host; } catch { return true; }
+  return host !== req.headers.host && host !== req.headers['x-forwarded-host']; // forwarded: behind Tailscale or a proxy
+}
 const fail = (res, e) => send(res, e.code === 'NEEDS_FILE' ? 422 : e.status || 502, { error: String(e.message || e), code: e.code || null });
 
 // --- Routes --------------------------------------------------------------------
@@ -379,9 +386,12 @@ async function api(req, res, u) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // Docker's health check: no data in it, so it works without the password
+  if (req.url === '/api/health') return send(res, 200, { ok: true });
   if (!authorized(req)) {
     res.writeHead(401, { 'www-authenticate': 'Basic realm="MeshHub"' }); return res.end('Password required');
   }
+  if (fromOtherSite(req)) return send(res, 403, { error: 'This request came from another website, so MeshHub blocked it.' });
   const u = new URL(req.url, 'http://x');
   if (u.pathname.startsWith('/api/')) {
     try { return await api(req, res, u); }

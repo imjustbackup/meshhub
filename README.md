@@ -28,13 +28,12 @@ npm test                 # offline tests (simulated sites and printer)
 node test.js benchy      # live check that every source is answering
 ```
 
-## Run on a UGREEN NAS (Docker)
-1. Copy this repo to `/volume1/docker/meshhub` (add `.env` there if you have keys).
-2. In that folder run `docker compose up -d --build`.
-3. Open `http://<nas-ip>:8085`, then the gear icon for printer, photo search and alert settings.
+## Run on a UGREEN NAS (Docker + Tailscale)
+Follow [DEPLOY.md](DEPLOY.md). You get `http://<nas-ip>:8085` at home and
+`https://meshhub.<your-tailnet>.ts.net` anywhere your Tailscale is on, which also lets you install the phone app.
 
-The library, settings, saved searches and queue live in `/volume1/docker/meshhub/data`, so they survive
-updates. Back that folder up with the rest of the NAS. Anyone on your network can use MeshHub; once a
+The library, settings, saved searches and queue live in the `data` folder next to `docker-compose.yml`, so they
+survive updates. Back that folder up with the rest of the NAS. Anyone on your network can use MeshHub; once a
 printer is connected, set `MESHHUB_PASSWORD` in `.env` so starting prints needs a password.
 
 ## What you need to provide
@@ -76,5 +75,6 @@ Optional: `details(id)` (likes, downloads, prints, license for Compare) and `fil
 - `lib/photo.js`: photo search via the Anthropic API
 - `lib/watches.js`, `lib/queue.js`: saved searches and print queue
 - `lib/printers.js`, `lib/runner.js`: your printers, and the part that watches them and starts the next queued job
+- `docker-compose.yml`, `tailscale/serve.json`: NAS setup (see `DEPLOY.md`)
 - `public/`: the app (`index.html`, `app.js`, `shared.js`), `sw.js` (offline), `manifest.webmanifest` + `icons/` (phone app)
 - `test/`: offline tests; `tools/make-icons.js` redraws the icons
