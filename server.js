@@ -379,6 +379,8 @@ async function api(req, res, u) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // Docker's health check: no data in it, so it works without the password
+  if (req.url === '/api/health') return send(res, 200, { ok: true });
   if (!authorized(req)) {
     res.writeHead(401, { 'www-authenticate': 'Basic realm="MeshHub"' }); return res.end('Password required');
   }

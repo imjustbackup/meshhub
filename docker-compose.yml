@@ -1,6 +1,9 @@
-# UGREEN NAS (or any Docker host): put this repo in /volume1/docker/meshhub, then run
+# UGREEN NAS (or any Docker host). Full steps: DEPLOY.md
 #   docker compose up -d --build
-# Open http://<nas-ip>:8085
+# Two parts:
+#   meshhub   - the app. On your home network: http://<nas-ip>:8085
+#   tailscale - gives it https://meshhub.<your-tailnet>.ts.net, only for devices signed in to your
+#               Tailscale. Needs a Tailscale auth key in a file named ts-authkey next to this one.
 services:
   meshhub:
     build: .
@@ -11,6 +14,7 @@ services:
     ports:
       - "8085:3000"
     environment:
+      - PORT=3000
       - DATA_DIR=/app/data
     volumes:
       # library files, settings, saved searches and print queue live here on the NAS
@@ -18,3 +22,31 @@ services:
     env_file:
       - path: .env
         required: false
+
+  tailscale:
+    image: tailscale/tailscale:v1.106.6
+    # Don't add "hostname: meshhub" here: inside this container that name must mean the app above.
+    environment:
+      TS_HOSTNAME: meshhub
+      TS_AUTHKEY: file:/run/secrets/ts_authkey
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    secrets:
+      - ts_authkey
+    volumes:
+      # keeps the Tailscale sign-in, so the auth key is only used once
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale:/config:ro
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on:
+      - meshhub
+
+volumes:
+  tailscale-state:
+
+secrets:
+  ts_authkey:
+    file: ./ts-authkey

@@ -138,6 +138,7 @@ test('optional password', async () => {
   process.env.MESHHUB_PASSWORD = 'pw';
   try {
     assert.equal((await call('/api/sources')).status, 401);
+    assert.equal((await call('/api/health')).status, 200); // Docker's health check has no password
     const ok = await call('/api/sources', { headers: { authorization: 'Basic ' + Buffer.from('me:pw').toString('base64') } });
     assert.equal(ok.status, 200);
   } finally { delete process.env.MESHHUB_PASSWORD; }
