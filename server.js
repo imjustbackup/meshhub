@@ -3,6 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { pipeline } = require('stream');
 
 // Load .env (KEY=value lines) if present.
 const envFile = path.join(__dirname, '.env');
@@ -273,11 +274,14 @@ async function api(req, res, u) {
     const e = library.get(seg[2]);
     if (!e) return send(res, 404, { error: 'Not in library' });
     if (seg[3] === 'file' && M === 'GET') {
+      // The file can be moved or deleted on the NAS behind MeshHub's back.
+      let size; try { size = fs.statSync(library.filePath(e)).size; }
+      catch { return send(res, 404, { error: 'The file is missing from the library folder' }); }
       res.writeHead(200, {
-        'content-type': 'application/octet-stream', 'content-length': e.size,
+        'content-type': 'application/octet-stream', 'content-length': size,
         'content-disposition': `attachment; filename="${e.file.replace(/"/g, '')}"`,
       });
-      return fs.createReadStream(library.filePath(e)).pipe(res);
+      return pipeline(fs.createReadStream(library.filePath(e)), res, () => {}); // a read error just ends the download
     }
     if (!seg[3] && M === 'DELETE') { library.remove(e.id); return send(res, 200, { ok: true }); }
     if (!seg[3] && M === 'PATCH') return send(res, 200, withInfo(library.update(e.id, await readJson(req))));
@@ -392,7 +396,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(401, { 'www-authenticate': 'Basic realm="MeshHub"' }); return res.end('Password required');
   }
   if (fromOtherSite(req)) return send(res, 403, { error: 'This request came from another website, so MeshHub blocked it.' });
-  const u = new URL(req.url, 'http://x');
+  let u; try { u = new URL(req.url, 'http://x'); } catch { return send(res, 400, 'Bad path', 'text/plain'); }
   if (u.pathname.startsWith('/api/')) {
     try { return await api(req, res, u); }
     catch (e) { if (!res.headersSent) send(res, e.status || 500, { error: String(e.message || e) }); return; }
@@ -400,6 +404,7 @@ const server = http.createServer(async (req, res) => {
   // Static files
   const root = path.join(__dirname, 'public');
   let rel; try { rel = decodeURIComponent(u.pathname); } catch { return send(res, 400, 'Bad path', 'text/plain'); }
+  if (rel.includes('\0')) return send(res, 400, 'Bad path', 'text/plain');
   const file = path.normalize(path.join(root, rel === '/' ? 'index.html' : rel));
   if (!file.startsWith(root + path.sep)) return send(res, 403, 'Forbidden', 'text/plain');
   fs.readFile(file, (err, data) => {
@@ -417,6 +422,7 @@ const server = http.createServer(async (req, res) => {
 function start(port = process.env.PORT || 3000) {
   const bad = store.checkWritable();
   if (bad) console.error('WARNING: ' + bad + '. Library, settings and saved searches will fail until this is fixed.');
+  else queue.recover();
   server.listen(port, () => {
     console.log(`MeshHub running at http://localhost:${port}  (data: ${store.DATA_DIR})`);
     for (const s of SOURCES) {

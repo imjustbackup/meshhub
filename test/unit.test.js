@@ -268,3 +268,16 @@ test('printers: the one printer from older Settings is copied in once, access co
   assert.throws(() => printers.add({ name: 'x', ip: '1.2.3.4', serial: 'S' }), /access code is required/);
   assert.throws(() => settings.update({ queue: { pollSeconds: 5 } }), /15 to 3600/);
 });
+
+test('saved searches: a site that was down at first records quietly when it comes back', async () => {
+  let down = true;
+  const fake = async () => [
+    { id: 'printables', name: 'Printables', status: 'ok', items: [{ id: 'a', title: 'A' }] },
+    { id: 'thangs', name: 'Thangs', status: down ? 'error' : 'ok', items: down ? [] : [{ id: 'old', title: 'Old model' }] },
+  ];
+  const w = watches.add({ q: 'clip' });
+  await watches.checkAll(fake);
+  down = false;
+  assert.ok(!(await watches.checkAll(fake)).some((x) => x.q === 'clip'));
+  watches.remove(w.id);
+});
