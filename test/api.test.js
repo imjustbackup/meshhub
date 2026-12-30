@@ -152,3 +152,17 @@ test('other websites cannot change anything through the browser', async () => {
   assert.equal((await post({ origin: 'https://meshhub.example.ts.net', 'x-forwarded-host': 'meshhub.example.ts.net' })).status, 200);
   assert.equal((await post({})).status, 200); // not a browser page, e.g. curl
 });
+
+test('odd addresses and a file deleted behind MeshHub do not stop the server', async () => {
+  const net = require('net');
+  const raw = (p) => new Promise((resolve, reject) => {
+    const s = net.connect(server.address().port, '127.0.0.1', () => s.write(`GET ${p} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+    let d = ''; s.on('data', (c) => (d += c)); s.on('end', () => resolve(d.split('\r\n')[0])); s.on('error', reject);
+  });
+  assert.match(await raw('/%00'), / 400 /);
+  assert.match(await raw('//'), / 400 /);
+  const up = await call('/api/library/upload?name=gone.stl', { method: 'POST', body: H.binaryStl(3, 4, 5) });
+  fs.rmSync(path.join(process.env.DATA_DIR, 'library', up.body.entry.id), { recursive: true });
+  assert.equal((await call(`/api/library/${up.body.entry.id}/file`)).status, 404);
+  assert.equal((await call('/api/health')).status, 200);
+});

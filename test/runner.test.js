@@ -225,3 +225,22 @@ test('job lost from a removed printer is marked, not left "printing" forever', a
   printers.remove(ps[0].id); await r.poll();
   assert.equal(st(a.id), 'failed'); assert.match(queue.get(a.id).error, /lost track/);
 });
+
+test('a FAILED left from the last print is not counted against the next one', async () => {
+  const { r, ps, world } = setup({ auto: false });
+  world.states[ps[0].ip] = 'FAILED';
+  const [a] = addReady(['A']);
+  await r.start({ plateCleared: true });
+  world.states[ps[0].ip] = 'FAILED'; world.t += 5e3; await r.poll(); // the printer has not switched over yet
+  assert.equal(st(a.id), 'sending');
+  world.states[ps[0].ip] = 'RUNNING'; await r.poll(); assert.equal(st(a.id), 'printing');
+  world.states[ps[0].ip] = 'FAILED'; await r.poll(); assert.equal(st(a.id), 'failed');
+});
+
+test('a download cut off by a restart goes back in line', () => {
+  setup();
+  const [a] = queue.add([{ title: 'A', sourceKey: 's:1' }]);
+  queue.update(a.id, { status: 'downloading' });
+  queue.recover();
+  assert.equal(st(a.id), 'waiting');
+});

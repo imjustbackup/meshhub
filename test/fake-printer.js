@@ -1,7 +1,7 @@
 // A fake Bambu Lab printer for tests: FTPS on one port, MQTT on another, both over TLS with a
 // throwaway self-signed certificate, the way a real printer answers on the LAN.
 // p.got.state can be changed to make the printer report another state (IDLE, RUNNING, FINISH...).
-const tls = require('tls'); const os = require('os'); const fs = require('fs'); const path = require('path');
+const tls = require('tls'); const net = require('net'); const os = require('os'); const fs = require('fs'); const path = require('path');
 const { execFileSync } = require('child_process');
 
 let cert, key;
@@ -17,7 +17,15 @@ function fakePrinter({ state = 'IDLE' } = {}) {
   const got = { files: {}, commands: [], logins: [], state };
   // ---- FTPS (implicit TLS) ----
   const ftp = tls.createServer({ cert, key }, (s) => {
-    let user = null, authed = false, pending = null, dataServer = null, dataSock = null, dataBuf = [];
+    let user = null, authed = false, pending = null, dataServer = null, dataSock = null, dataBuf = [], raw = null, storing = false;
+    // Like the printer (vsftpd): TLS on the data connection starts only once STOR has been answered.
+    const openData = () => {
+      if (!raw || !storing || dataSock) return;
+      dataSock = new tls.TLSSocket(raw, { isServer: true, cert, key });
+      dataSock.on('error', () => {});
+      dataSock.on('data', (c) => dataBuf.push(c));
+      dataSock.on('end', () => { got.files[pending] = Buffer.concat(dataBuf); s.write('226 Transfer complete\r\n'); });
+    };
     s.write('220 Bambu FTPS ready\r\n');
     let buf = '';
     s.on('data', (d) => {
@@ -31,9 +39,9 @@ function fakePrinter({ state = 'IDLE' } = {}) {
         else if (!authed) s.write('530 Not logged in\r\n');
         else if (cmd === 'PBSZ' || cmd === 'PROT' || cmd === 'TYPE') s.write('200 ok\r\n');
         else if (cmd === 'PASV') {
-          dataServer = tls.createServer({ cert, key }, (ds) => { dataSock = ds; ds.on('data', (c) => dataBuf.push(c)); ds.on('end', () => { if (pending) { got.files[pending] = Buffer.concat(dataBuf); s.write('226 Transfer complete\r\n'); } }); });
+          dataServer = net.createServer({ pauseOnConnect: true }, (c) => { raw = c; c.on('error', () => {}); openData(); });
           dataServer.listen(0, '127.0.0.1', () => { const p = dataServer.address().port; s.write(`227 Entering Passive Mode (127,0,0,1,${p >> 8},${p & 255})\r\n`); });
-        } else if (cmd === 'STOR') { pending = arg; s.write('150 Opening data connection\r\n'); }
+        } else if (cmd === 'STOR') { pending = arg; storing = true; s.write('150 Opening data connection\r\n'); openData(); }
         else if (cmd === 'QUIT') { s.end('221 bye\r\n'); dataServer && dataServer.close(); }
         else s.write('502 not implemented\r\n');
       }
