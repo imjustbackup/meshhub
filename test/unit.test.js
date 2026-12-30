@@ -279,5 +279,20 @@ test('saved searches: a site that was down at first records quietly when it come
   await watches.checkAll(fake);
   down = false;
   assert.ok(!(await watches.checkAll(fake)).some((x) => x.q === 'clip'));
+  assert.deepEqual(watches.list().find((x) => x.id === w.id).primedSources.sort(), ['printables', 'thangs']);
   watches.remove(w.id);
+});
+
+test('saved searches: older watches still alert, and overlapping checks alert once', async () => {
+  const items = [{ id: 'a', title: 'A' }];
+  const fake = async () => [{ id: 'printables', name: 'Printables', status: 'ok', items: [...items] }];
+  const w = { seen: ['printables:a'], newItems: [], primed: true }; // saved before primedSources existed
+  items.push({ id: 'b', title: 'B' });
+  assert.deepEqual((await watches.checkOne(w, fake)).map((x) => x.title), ['B']);
+  const saved = watches.add({ q: 'gear' }); await watches.checkAll(fake);
+  items.push({ id: 'c', title: 'C' });
+  const sent = [];
+  await Promise.all([watches.checkAll(fake, async (t) => sent.push(t)), watches.checkAll(fake, async (t) => sent.push(t))]);
+  assert.equal(sent.length, 1);
+  watches.remove(saved.id);
 });

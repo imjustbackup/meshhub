@@ -275,7 +275,7 @@ async function api(req, res, u) {
     if (!e) return send(res, 404, { error: 'Not in library' });
     if (seg[3] === 'file' && M === 'GET') {
       // The file can be moved or deleted on the NAS behind MeshHub's back.
-      let size; try { size = fs.statSync(library.filePath(e)).size; }
+      let size; try { size = (await fs.promises.stat(library.filePath(e))).size; }
       catch { return send(res, 404, { error: 'The file is missing from the library folder' }); }
       res.writeHead(200, {
         'content-type': 'application/octet-stream', 'content-length': size,
@@ -422,7 +422,10 @@ const server = http.createServer(async (req, res) => {
 function start(port = process.env.PORT || 3000) {
   const bad = store.checkWritable();
   if (bad) console.error('WARNING: ' + bad + '. Library, settings and saved searches will fail until this is fixed.');
-  else queue.recover();
+  else {
+    // A full disk must not stop MeshHub from starting.
+    try { queue.recover(); } catch (e) { console.error('Could not reset interrupted downloads: ' + e.message); }
+  }
   server.listen(port, () => {
     console.log(`MeshHub running at http://localhost:${port}  (data: ${store.DATA_DIR})`);
     for (const s of SOURCES) {
